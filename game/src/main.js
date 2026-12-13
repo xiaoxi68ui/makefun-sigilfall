@@ -618,7 +618,11 @@
             counterweight: ['Hero pushes shove 1 tile farther',
               'Mace push 1 \u2192 2, WARD shove 1 \u2192 2'],
             thornWard: ['Fully absorbed attack: attacker takes 2',
-              'Block becomes a weapon']
+              'Block becomes a weapon'],
+            pilgrimStep: ['Heroes move through enemy tiles',
+              'Slip past the front line, never stop on a foe'],
+            lodestone: ['First sprung sigil each round stays',
+              'Held sigil cannot spring again that round']
           };
           consequence = (RELIC_CONS[c.relicId] || ['A permanent boon']).concat([
             'Relics owned ' + (s.relics || []).length + ' \u2192 ' +
@@ -652,7 +656,11 @@
             'Wait +3 BLK'],
           counterweight: ['push +1 tile', '\u2014', '\u2014', '\u2014'],
           thornWard: ['absorb \u2192 2 dmg', 'absorb \u2192 2 dmg',
-            'absorb \u2192 2 dmg', 'absorb \u2192 2 dmg']
+            'absorb \u2192 2 dmg', 'absorb \u2192 2 dmg'],
+          pilgrimStep: ['through foes', 'through foes',
+            'through foes', 'through foes'],
+          lodestone: ['sigil held', 'sigil held', 'sigil held',
+            'sigil held']
         };
         var heroRows = (s.party || []).map(function (pp, hi) {
           var now = Math.max(0, pp.hp);
@@ -985,7 +993,9 @@
         }
         startHitStop(0.06, 3.5);
         R.burst(c.x, c.y - 16, elColor, 24, 250);
-        R.floater(c.x, c.y - 78, 'CHAIN -' + (ev.dmg || 2), '#ffd23e', true);
+        R.floater(c.x, c.y - 78,
+          'CHAIN x' + (G.chainCount + 1) + ' -' + (ev.dmg || 2),
+          '#ffd23e', true);
         if (A) A.play('chain', { count: 2 + G.chainCount });
         break;
       }
@@ -999,7 +1009,15 @@
         startHitStop(0.09, 5);
         if (A) A.play('death');
         break;
-      case 'push': if (A) A.play('push'); break;
+      case 'push':
+        R.burst(c.x, c.y + 16, 'rgba(200,190,170,0.9)', 8, 110);
+        if (A) A.play('push');
+        break;
+      case 'lodestone':
+        R.floater(c.x, c.y - 66, 'LODESTONE HELD', '#93c5fd', false);
+        R.burst(c.x, c.y + 8, '#93c5fd', 12, 130);
+        if (A) A.play('block');
+        break;
       case 'crash':
         R.floater(c.x, c.y - 62, 'CRASH', '#ffb02e', false);
         R.shakeIt(4);

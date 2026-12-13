@@ -191,7 +191,14 @@
         'farther. Pulls are unchanged.' },
     thornWard: { id: 'thornWard', name: 'Thorn Ward',
       desc: 'When a hero block fully absorbs an enemy attack, the ' +
-        'attacker takes 2 damage.' }
+        'attacker takes 2 damage.' },
+    pilgrimStep: { id: 'pilgrimStep', name: "Pilgrim's Step",
+      desc: 'Heroes may move through enemy tiles (they still ' +
+        'cannot stop on one).' },
+    lodestone: { id: 'lodestone', name: 'Lodestone',
+      desc: 'Once per round, the first sigil that springs stays ' +
+        'painted instead of being consumed; it cannot spring ' +
+        'again that round.' }
   };
 
   // Terrain: . floor  # wall  C cover  E ember  H high  B bell  G gate  S spawn
@@ -487,7 +494,18 @@
       for (var i = 0; i < 4; i++) {
         var nx = cur.x + DIRS[i][0], ny = cur.y + DIRS[i][1];
         var key = nx + ',' + ny;
-        if (seen[key] || !passable(state, nx, ny, unit.uid)) continue;
+        if (seen[key]) continue;
+        if (!passable(state, nx, ny, unit.uid)) {
+          // Pilgrim's Step: heroes may pass through enemy tiles
+          // (never stop on one - legalMoves/dash filter those out).
+          var occ = unitAt(state, nx, ny);
+          var terr = tileAt(state, nx, ny);
+          var through = unit.side === 'hero' &&
+            hasRelic(state, 'pilgrimStep') && occ &&
+            occ.side === 'enemy' && occ.alive &&
+            terr !== '#' && terr !== 'C' && terr !== 'B';
+          if (!through) continue;
+        }
         var node = { x: nx, y: ny, cost: cur.cost + 1,
           path: cur.path.concat([{ x: nx, y: ny }]) };
         seen[key] = node; queue.push(node);
@@ -545,6 +563,7 @@
       ledger: freshLedger(), rewardChoices: null, pendingSpawns: [],
       enemyQueue: [], turnOrder: [], secondWindUsed: false,
       warDrumRound: -1, bloodLedgerRound: -1, metronomeRound: -1,
+      lodestoneRound: -1,
       progressCap: 0,
       enemySeq: 0,
       grade: null, score: 0
@@ -608,6 +627,7 @@
     state.pendingSpawns = []; state.enemyQueue = []; state.rewardChoices = null;
     state.secondWindUsed = false; state.warDrumRound = -1;
     state.bloodLedgerRound = -1; state.metronomeRound = -1;
+    state.lodestoneRound = -1;
     state.enemySeq = 0;
     state.units = [];
     HERO_ORDER.forEach(function (k, i) {
@@ -923,8 +943,9 @@
     var sigil = sigilAt(state, unit.x, unit.y);
     if (!sigil) return;
     if (unit.side === 'enemy') triggerSigil(state, sigil, unit, events, dir);
-    else if (sigil.element === 'WARD') {
-      removeSigil(state, sigil);
+    else if (sigil.element === 'WARD' && !sigilAnchored(state, sigil)) {
+      if (!maybeAnchorSigil(state, sigil, events))
+        removeSigil(state, sigil);
       state.ledger.sigilsSprung += 1;
       events.push({ type: 'sigilTrigger', element: 'WARD', x: sigil.x,
         y: sigil.y, unitId: unit.uid, ownerId: sigil.ownerId });
@@ -932,6 +953,22 @@
         events, sigil.ownerId, false);
       chainFrom(state, sigil, events);
     }
+  }
+  // Lodestone: once per round the first directly-sprung sigil is
+  // anchored - it stays painted but cannot spring again that round
+  // (direct entry and chain spread both skip it until next round).
+  function maybeAnchorSigil(state, sigil, events) {
+    if (!hasRelic(state, 'lodestone')) return false;
+    if (state.lodestoneRound === state.round) return false;
+    state.lodestoneRound = state.round;
+    sigil.anchoredRound = state.round;
+    events.push({ type: 'lodestone', x: sigil.x, y: sigil.y,
+      element: sigil.element, ownerId: sigil.ownerId });
+    return true;
+  }
+  function sigilAnchored(state, sigil) {
+    return sigil.anchoredRound != null &&
+      sigil.anchoredRound === state.round;
   }
   function removeSigil(state, sigil) {
     state.sigils = state.sigils.filter(function (s) { return s !== sigil; });
@@ -960,7 +997,9 @@
     return true;
   }
   function triggerSigil(state, sigil, enemy, events, dir) {
-    removeSigil(state, sigil);
+    if (sigilAnchored(state, sigil)) return; // spent this round
+    if (!maybeAnchorSigil(state, sigil, events))
+      removeSigil(state, sigil);
     state.ledger.sigilsSprung += 1;
     events.push({ type: 'sigilTrigger', element: sigil.element, x: sigil.x,
       y: sigil.y, unitId: enemy.uid, ownerId: sigil.ownerId });
@@ -1025,7 +1064,7 @@
         var x = cur.x + d[0], y = cur.y + d[1], key = x + ',' + y;
         if (visited[key]) return;
         var sigil = sigilAt(state, x, y);
-        if (!sigil) return;
+        if (!sigil || sigilAnchored(state, sigil)) return;
         visited[key] = true;
         removeSigil(state, sigil);
         chained += 1;
@@ -1458,7 +1497,9 @@
     if (moveAllowance(state, unit) <= 0) return [];
     var reach = bfs(state, unit, moveAllowance(state, unit));
     return Object.keys(reach).map(function (k) { return reach[k]; })
-      .filter(function (t) { return t.cost > 0; })
+      .filter(function (t) {
+        return t.cost > 0 && !unitAt(state, t.x, t.y);
+      })
       .map(function (t) {
         return { x: t.x, y: t.y, cost: t.cost, path: clone(t.path) };
       });
@@ -1550,6 +1591,7 @@
       var reach = bfs(state, unit, Math.max(0, dashRange)), dashOut = [];
       Object.keys(reach).forEach(function (k) {
         var t = reach[k];
+        if (unitAt(state, t.x, t.y)) return; // never stop on a unit
         living(state, 'enemy').forEach(function (e) {
           if (Math.abs(e.x - t.x) + Math.abs(e.y - t.y) === 1)
             dashOut.push({ targetId: e.uid, x: t.x, y: t.y, kind: e.kind,
@@ -2424,7 +2466,7 @@
       state.nextMapIndex = state.mapIndex;
     // Earned-power caps follow progression: at most one relic (and
     // one +3 max HP / +1 damage reward) per battle already cleared,
-    // which nextMapIndex counts. A map-0 save cannot carry 20 relics.
+    // which nextMapIndex counts. A map-0 save cannot carry 22 relics.
     state.progressCap = state.nextMapIndex;
     var map = MAPS[state.mapIndex];
     state.mapId = map.id; state.mapName = map.name; state.act = map.act;
@@ -2453,7 +2495,8 @@
     state.relics = Array.isArray(raw.relics) ? raw.relics.filter(
       function (id, i, arr) {
         return hasOwn(RELICS, id) && arr.indexOf(id) === i;
-      }).slice(0, Math.min(20, state.progressCap)) : [];
+      }).slice(0, Math.min(Object.keys(RELICS).length,
+        state.progressCap)) : [];
     if (Array.isArray(raw.party))
       state.party = HERO_ORDER.map(function (kind) {
         var p = raw.party.filter(function (q) {
@@ -2477,6 +2520,7 @@
     state.warDrumRound = clamp(raw.warDrumRound, -1, 99) | 0;
     state.bloodLedgerRound = clamp(raw.bloodLedgerRound, -1, 99) | 0;
     state.metronomeRound = clamp(raw.metronomeRound, -1, 99) | 0;
+    state.lodestoneRound = clamp(raw.lodestoneRound, -1, 99) | 0;
     // Sigils: known elements, in bounds, deduped, capped.
     var seenSigil = {};
     state.sigils = (Array.isArray(raw.sigils) ? raw.sigils : [])
@@ -2492,9 +2536,12 @@
         seenSigil[key] = true; return true;
       }).slice(0, hasRelic(state, 'sigilInk') ? 16 : 12)
       .map(function (s) {
-        return { x: s.x | 0, y: s.y | 0, element: s.element,
+        var out = { x: s.x | 0, y: s.y | 0, element: s.element,
           ownerId: hasOwn(HEROES, s.ownerId) ? s.ownerId : 'warden',
           seq: clamp(s.seq, 0, 100000) | 0 };
+        if (s.anchoredRound != null)
+          out.anchoredRound = clamp(s.anchoredRound, -1, 99) | 0;
+        return out;
       });
     // Units: known kinds only, side must match kind, numbers clamped,
     // uids unique and safe, no two living units sharing a tile.

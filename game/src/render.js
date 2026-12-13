@@ -204,6 +204,11 @@
     if (particles.length > 420) particles.splice(0, particles.length - 420);
   }
   function floater(px, py, str, color, big) {
+    var stack = 0;
+    floaters.forEach(function (f) {
+      if (Math.abs(f.x - px) < 80 && Math.abs(f.y - py) < 46) stack++;
+    });
+    py -= Math.min(stack, 3) * (big ? 46 : 34);
     floaters.push({
       x: px, y: py, str: String(str), color: color || C.text,
       big: !!big, life: 0, ttl: big ? 1.5 : 1.05
@@ -578,7 +583,8 @@
     secondWind: '#5eead4', sigilInk: '#a78bfa', warDrum: '#ff8a5c',
     shatterplate: '#9fd8e8', longFuse: '#ff9a3d', bloodLedger: '#e5484d',
     graveTithe: '#b8c4a8', metronome: '#ffd23e', vigilCandle: '#ffe9b8',
-    counterweight: '#f2b33d', thornWard: '#7ee787'
+    counterweight: '#f2b33d', thornWard: '#7ee787',
+    pilgrimStep: '#fde68a', lodestone: '#93c5fd'
   };
   function drawRelicIcon(ctx, id, cx, cy, size, time) {
     var col = RELIC_COLORS[id] || C.amber;
@@ -903,6 +909,36 @@
         ctx.beginPath(); ctx.arc(0, 0, 5.5, 0, Math.PI * 2); ctx.fill();
         break;
       }
+      case 'pilgrimStep': { /* footprint trail passing a foe diamond */
+        ctx.beginPath();
+        ctx.moveTo(0, -16); ctx.lineTo(11, -5); ctx.lineTo(0, 6);
+        ctx.lineTo(-11, -5); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = 'rgba(20,16,4,0.8)';
+        ctx.beginPath(); ctx.arc(0, -5, 3.4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = col;
+        [[-13, 8], [-4, 14], [6, 10], [14, 16]].forEach(function (q) {
+          ctx.save(); ctx.translate(q[0], q[1]); ctx.rotate(0.5);
+          ctx.beginPath(); ctx.ellipse(0, 0, 3.2, 5, 0, 0, Math.PI * 2);
+          ctx.fill(); ctx.restore();
+        });
+        break;
+      }
+      case 'lodestone': { /* magnet holding a sigil ring */
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.arc(0, -4, 12, Math.PI, 0);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-12, -4); ctx.lineTo(-12, 8);
+        ctx.moveTo(12, -4); ctx.lineTo(12, 8);
+        ctx.stroke();
+        ctx.fillStyle = '#e8ecf4';
+        ctx.fillRect(-16, 8, 8, 6); ctx.fillRect(8, 8, 8, 6);
+        ctx.strokeStyle = col; ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.ellipse(0, 17, 13, 4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      }
       default: /* generic sigil diamond */
         ctx.beginPath();
         ctx.moveTo(0, -16); ctx.lineTo(12, 0); ctx.lineTo(0, 16);
@@ -921,7 +957,7 @@
     var p = posOf(s);
     return !!(ui.hover && ui.hover.x === p.x && ui.hover.y === p.y);
   }
-  function drawSigil(ctx, s, time, ui) {
+  function drawSigil(ctx, s, time, ui, round) {
     var p = posOf(s);
     var c = tileCenter(p.x, p.y);
     var el = sigilElement(s);
@@ -986,6 +1022,21 @@
       ctx.lineTo(-10, -8); ctx.closePath(); ctx.stroke();
     }
     ctx.restore();
+    if (round != null && s.anchoredRound === round) {
+      /* lodestone-held: pale dashed anchor ring, spent this round */
+      ctx.save();
+      ctx.translate(c.x, c.y + 8);
+      ctx.scale(1, 0.62);
+      ctx.strokeStyle = 'rgba(232,236,244,0.9)';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([7, 6]);
+      ctx.beginPath(); ctx.arc(0, 0, 38, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+      ctx.fillStyle = '#e8ecf4';
+      ctx.fillRect(c.x - 6, c.y - 26, 4, 12);
+      ctx.fillRect(c.x + 2, c.y - 26, 4, 12);
+    }
     if (sigilLabelVisible(s, ui)) drawSigilLabel(ctx, s);
   }
   /* tiny element label pill at the sigil tile foot, redrawn after units
@@ -999,11 +1050,11 @@
     ctx.font = '900 10.5px ' + SANS;
     var tw = ctx.measureText(label).width + 14;
     ctx.fillStyle = 'rgba(7,9,15,0.88)';
-    rr(ctx, c.x - tw / 2, c.y + 32, tw, 16, 8); ctx.fill();
+    rr(ctx, c.x - tw / 2, c.y - 45, tw, 16, 8); ctx.fill();
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.4;
-    rr(ctx, c.x - tw / 2, c.y + 32, tw, 16, 8); ctx.stroke();
-    text(ctx, label, c.x, c.y + 40.4, '900 10.5px ' + SANS, color, 'center');
+    rr(ctx, c.x - tw / 2, c.y - 45, tw, 16, 8); ctx.stroke();
+    text(ctx, label, c.x, c.y - 36.6, '900 10.5px ' + SANS, color, 'center');
   }
 
   /* ---------- units: big vector silhouettes ---------- */
@@ -1280,15 +1331,16 @@
         ctx.quadraticCurveTo(-28, -20, -12, -32);
         ctx.closePath(); ctx.fill();
         /* twin knives crossed in an X in front of the chest */
-        ctx.fillStyle = '#e8ecf4';
+        ctx.fillStyle = '#c7d2e8';
+        ctx.strokeStyle = 'rgba(20,14,36,0.65)'; ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.moveTo(-22, -14); ctx.lineTo(30, -58); ctx.lineTo(36, -48);
-        ctx.lineTo(-12, -8);
-        ctx.closePath(); ctx.fill();
+        ctx.moveTo(-17, -16); ctx.lineTo(23, -52); ctx.lineTo(28, -44);
+        ctx.lineTo(-9, -11);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.beginPath();
-        ctx.moveTo(22, -14); ctx.lineTo(-30, -58); ctx.lineTo(-36, -48);
-        ctx.lineTo(12, -8);
-        ctx.closePath(); ctx.fill();
+        ctx.moveTo(17, -16); ctx.lineTo(-23, -52); ctx.lineTo(-28, -44);
+        ctx.lineTo(9, -11);
+        ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 3.4;
         ctx.beginPath(); ctx.moveTo(18, -38); ctx.lineTo(24, -30); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(-18, -32); ctx.lineTo(-24, -24); ctx.stroke();
@@ -1818,14 +1870,14 @@
     var kind = kindOf(u);
     var side = sideOf(u);
     var boss = kind === 'bellkeeper';
-    var scale = boss ? 1.6 : (kind === 'brute' ? 1.45 :
-      (kind === 'bulwark' ? 1.3 : 1.24));
-    var feetY = py + 38;
+    var scale = boss ? 1.5 : (kind === 'brute' ? 1.28 :
+      (kind === 'bulwark' ? 1.2 : 1.12));
+    var feetY = py + 33;
     var seed = hash(px, py) * 6.28;
     /* ground shadow */
     ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.beginPath();
-    ctx.ellipse(px, feetY + 3, 32 * scale, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, feetY + 2, 27 * scale, 8.5, 0, 0, Math.PI * 2);
     ctx.fill();
     /* side ring: smooth bright ring = hero, spiked red ring = enemy */
     var ringColor = side === 'hero' ? (HERO_COLORS[kind] || C.amber) : 'rgba(255,59,87,0.9)';
@@ -1833,14 +1885,25 @@
     ctx.globalAlpha = actedOf(u) && side === 'hero' ? 0.35 : 0.95;
     ctx.lineWidth = side === 'hero' ? 4 : 3.2;
     ctx.beginPath();
-    ctx.ellipse(px, feetY + 2, 36 * scale, 12, 0, 0, Math.PI * 2);
+    if (side === 'hero') {
+      ctx.ellipse(px, feetY + 2, 30 * scale, 10, 0, 0, Math.PI * 2);
+    } else {
+      /* enemy base is a diamond, hero base a ring: side reads by
+         shape alone, not only colour */
+      var dw = 33 * scale;
+      ctx.moveTo(px, feetY - 8);
+      ctx.lineTo(px + dw, feetY + 2);
+      ctx.lineTo(px, feetY + 12);
+      ctx.lineTo(px - dw, feetY + 2);
+      ctx.closePath();
+    }
     ctx.stroke();
     if (side === 'enemy') {
       ctx.fillStyle = ringColor;
       for (var spi = 0; spi < 8; spi++) {
         var sa = spi * Math.PI / 4 + 0.4;
-        var sxp = px + Math.cos(sa) * 38 * scale;
-        var syp = feetY + 2 + Math.sin(sa) * 13;
+        var sxp = px + Math.cos(sa) * 32 * scale;
+        var syp = feetY + 2 + Math.sin(sa) * 11;
         ctx.beginPath();
         ctx.moveTo(sxp, syp - 5); ctx.lineTo(sxp + 4, syp + 3);
         ctx.lineTo(sxp - 4, syp + 3);
@@ -1875,7 +1938,12 @@
     if (ov && ov.alpha != null) ctx.globalAlpha = ov.alpha;
     else if (actedOf(u) && side === 'hero') ctx.globalAlpha = 0.72;
     var flash = ui && ui.flash && ui.flash[idOf(u)] && ui.flash[idOf(u)] > time;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.75)';
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetY = 3;
     drawFigure(ctx, kind, time, seed);
+    ctx.restore();
     if (flash) {
       /* white silhouette of the figure itself (offscreen + source-in),
          never a source-atop wash over the whole tile block */
@@ -1912,10 +1980,10 @@
 
     /* HP bar (boss: wide bar, hp/max, 66%/33% TOLL threshold ticks) */
     var hp = hpOf(u), maxHp = maxHpOf(u), blk = blockOf(u);
-    var barW = boss ? 150 : 78;
+    var barW = boss ? 140 : 70;
     var barX = px - barW / 2;
-    var barY = feetY + (boss ? 17 : 12);
-    var barH = boss ? 17 : 11;
+    var barY = boss ? feetY + 13 : py + 34;
+    var barH = boss ? 16 : 10.5;
     ctx.fillStyle = 'rgba(5,7,12,0.88)';
     rr(ctx, barX - 2, barY - 2, barW + 4, barH + 4, 4); ctx.fill();
     if (boss) {
@@ -1958,11 +2026,11 @@
     /* status chips */
     var chips = statusChips(u);
     chips.forEach(function (chip, i) {
-      var chipX = px - barW / 2 + i * 40;
-      ctx.fillStyle = 'rgba(5,7,12,0.88)';
-      rr(ctx, chipX, barY + 15, 37, 14, 4); ctx.fill();
+      var chipX = px + 9, chipY = py - 44 + i * 16;
+      ctx.fillStyle = 'rgba(5,7,12,0.9)';
+      rr(ctx, chipX, chipY, 36, 14, 4); ctx.fill();
       ctx.strokeStyle = chip[1]; ctx.lineWidth = 1.4; ctx.stroke();
-      text(ctx, chip[0], chipX + 18.5, barY + 22.4, '800 9.5px ' + SANS, chip[1], 'center');
+      text(ctx, chip[0], chipX + 18, chipY + 7.4, '800 9.5px ' + SANS, chip[1], 'center');
     });
     /* No floating incoming badge: the FORECAST panel shows IN vs BLK,
        and the E# DMG chips on the arrows sum to that IN value. */
@@ -2070,6 +2138,7 @@
     return map;
   }
   function drawIntents(ctx, state, time, ui, layer) {
+    var placedChips = [];
     var intents = intentsOf(state);
     var byId = {};
     units(state).forEach(function (u) { byId[idOf(u)] = u; });
@@ -2151,15 +2220,12 @@
       /* source marker at the feet: red ring + E# badge. The number
          matches the midpoint chip, the top-bar E# chip and the
          forecast legend (E1, E2, ... = enemy number). */
-      ctx.strokeStyle = 'rgba(255,59,87,0.95)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.ellipse(a.x, a.y + 40, 40, 13, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      /* E# badge in the enemy tile's top-left corner: clear of the
+         HP bar at the foot and of the figure's head */
       ctx.fillStyle = '#8f0f3d';
-      ctx.beginPath(); ctx.arc(a.x - 40, a.y + 40, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(a.x - 34, a.y - 34, 12.5, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = '#ffd7ea'; ctx.lineWidth = 2; ctx.stroke();
-      text(ctx, 'E' + num, a.x - 40, a.y + 40.6, '900 12px ' + SANS, '#ffffff', 'center');
+      text(ctx, 'E' + num, a.x - 34, a.y - 33.4, '900 11.5px ' + SANS, '#ffffff', 'center');
       /* one decision pill at the arrow midpoint: "E1 \u00b7 9" (the DMG
          word is dropped; chips on one hero sum to forecast IN).
          Chainhook shows its pull instead: "E2 \u00b7 PULL 1". */
@@ -2181,6 +2247,45 @@
         var chipW2 = ctx.measureText(chipLabel).width + 26;
         qx = clamp(qx, BX + chipW2 / 2 + 4, BX + COLS * TILE - chipW2 / 2 - 4);
         qy = clamp(qy, BY + 22, BY + ROWS * TILE - 22);
+        /* declutter: nudge the pill off unit heads and other pills;
+           first offset with no overlap wins, original spot is last
+           resort so the chip never vanishes */
+        var unitRects = units(state).filter(alive).map(function (uu) {
+          var c2 = tileCenter(posOf(uu).x, posOf(uu).y);
+          return { x: c2.x - 34, y: c2.y - 76, w: 68, h: 124 };
+        });
+        /* lethal equation chips are drawn after intents: keep clear */
+        ((ui && ui.lethal && ui.lethal.chips) || []).forEach(
+          function (lc) {
+            var c3 = tileCenter(lc.x, lc.y);
+            unitRects.push({ x: c3.x + (lc.dx || 0) - 62,
+              y: c3.y + (lc.dy || 0) - 18, w: 124, h: 36 });
+          });
+        var offsets = [[0, 0], [0, -38], [0, 38], [-56, -30], [56, -30],
+          [-56, 30], [56, 30], [0, -74], [0, 74], [-92, 0], [92, 0]];
+        var best = null;
+        for (var oi = 0; oi < offsets.length; oi++) {
+          var tx2 = clamp(qx + offsets[oi][0],
+            BX + chipW2 / 2 + 4, BX + COLS * TILE - chipW2 / 2 - 4);
+          var ty2 = clamp(qy + offsets[oi][1],
+            BY + 22, BY + ROWS * TILE - 22);
+          var rect = { x: tx2 - chipW2 / 2, y: ty2 - 16, w: chipW2, h: 32 };
+          var hit = unitRects.concat(placedChips).some(function (r2) {
+            return rect.x < r2.x + r2.w && rect.x + rect.w > r2.x &&
+              rect.y < r2.y + r2.h && rect.y + rect.h > r2.y;
+          });
+          if (!hit) { best = { x: tx2, y: ty2, rect: rect }; break; }
+          if (!best) best = { x: tx2, y: ty2, rect: rect };
+        }
+        if (Math.abs(best.x - qx) + Math.abs(best.y - qy) > 44) {
+          ctx.strokeStyle = 'rgba(255,120,170,0.55)';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath(); ctx.moveTo(qx, qy); ctx.lineTo(best.x, best.y);
+          ctx.stroke(); ctx.setLineDash([]);
+        }
+        qx = best.x; qy = best.y;
+        placedChips.push(best.rect);
         ctx.save();
         ctx.shadowColor = 'rgba(255,46,136,0.75)';
         ctx.shadowBlur = 10;
@@ -2752,7 +2857,9 @@
     for (y = 0; y < ROWS; y++) {
       for (x = 0; x < COLS; x++) drawTile(ctx, state, x, y, time);
     }
-    sigilsOf(state).forEach(function (s) { drawSigil(ctx, s, time, ui); });
+    sigilsOf(state).forEach(function (s) {
+      drawSigil(ctx, s, time, ui, state && state.round);
+    });
     ((state && state.pendingSpawns) || []).forEach(function (p) {
       var c = tileCenter(p.x, p.y);
       var sp = reducedMotion ? 0.85 : 0.6 + 0.4 * Math.sin(time * 5 + p.x);
