@@ -1,6 +1,6 @@
 // SIGILFALL — turn-based tactics for the make.fun bounty (Node 22, stdlib only).
 // Enemies telegraph every hit; paint sigils, shove them in, spring the chain.
-// 4 heroes, 12 maps in 3 acts, 11 enemy kinds plus the Bellkeeper, 18 relics, 12 skills.
+// 4 heroes, 12 maps in 3 acts, 11 enemy kinds plus the Bellkeeper, 20 relics, 12 skills.
 // The game is the static site under game/; this program hands it in: it copies
 // game/ and screenshots/ beside this file to the output directory
 // (MAKEFUN_OUTPUT_DIR outside the grader, /output inside it) and writes

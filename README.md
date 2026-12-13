@@ -1,6 +1,6 @@
 # SIGILFALL — paint the floor, spring the trap
 
-**4 heroes · 12 maps · 3 acts · 11 enemy kinds + the Bellkeeper · 18 relics · 12 skills — enemies telegraph every hit; paint sigils, shove them in, spring the chain**
+**4 heroes · 12 maps · 3 acts · 11 enemy kinds + the Bellkeeper · 20 relics · 12 skills — enemies telegraph every hit; paint sigils, shove them in, spring the chain**
 
 [![bounty](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600)
 [![rank](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600/xiaoxi68ui/makefun-sigilfall/rank.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600)
@@ -61,7 +61,7 @@ their move on, and anything shoved onto a sigil springs it.
   Reinforcements telegraph their spawn tiles a round ahead, and stalling
   is punished: survive/defend bells enrage from round 3, every other
   battle after round 12 — waiting is a way to die, not a strategy.
-  Between battles pick 1 of 3 rewards: **18 relics** that bend the rules
+  Between battles pick 1 of 3 rewards: **20 relics** that bend the rules
   — Ember Heart (BURN +2), Frostbrand (rooted intent -2), Storm Coil
   (SHOCK chain +1), Wardstone (WARD heal +3), Iron Boots (never pushed),
   Bell Rope (skill block +2), Cinder Boots (ember heals 1), High Banner
@@ -71,8 +71,11 @@ their move on, and anything shoved onto a sigil springs it.
   Fuse** (chains reach all 8 directions, diagonals included), **Blood
   Ledger** (first HP lost each round grants that hero 3 block), **Grave
   Tithe** (kills, sigil and chain kills included, grant the killer 2
-  block), **Metronome** (a chain of 2+ sigils cuts every hero skill
-  cooldown by 1) and **Vigil Candle** (Wait grants 3 block) — or
+  block), **Metronome** (once per round, a chain of 2+ sigils cuts every
+  hero skill cooldown by 1), **Vigil Candle** (Wait grants 3 block),
+  **Counterweight** (hero pushes shove 1 tile farther; pulls
+  unchanged) and **Thorn Ward** (a fully absorbed enemy attack
+  deals 2 back to the attacker) — or
   rest (heal 40%), grow (+3 max HP for every hero), or sharpen (+1 basic damage for every hero). Hero HP carries over; the downed return at half
   strength next battle; if all four fall, the run ends. The final
   ledger grades you S–E on rounds, damage, sigils sprung and chains.
@@ -97,11 +100,11 @@ by keyboard, **H** help, **M** mute, **Esc** cancels.
 | File | What |
 | --- | --- |
 | `game/index.html` | Page shell |
-| `game/src/logic.js` | Rules core: 4 heroes, 12 skills, 11 enemy kinds + boss, 12 maps, terrain, sigils/chains, telegraphed intent AI, forecast simulation, 18 relics, campaign, ledger, save sanitising, greedy bot (shared by browser + tests) |
+| `game/src/logic.js` | Rules core: 4 heroes, 12 skills, 11 enemy kinds + boss, 12 maps, terrain, sigils/chains, telegraphed intent AI, forecast simulation, 20 relics, campaign, ledger, save sanitising, greedy bot (shared by browser + tests) |
 | `game/src/render.js` | Procedural canvas art: 16 vector figures, textured stone board, intent arrows, forecast panel, campaign map, reward cards |
 | `game/src/main.js` | Screens, input, hover preview (trial-run through the rules), event animation queue with hit-stop/lunges/arcs, save/resume, screenshot staging (`?shot=cover\|map\|reward\|boss`) |
 | `game/src/audio.js` | Procedural WebAudio bells, pad, plucks and SFX |
-| `tests/run.mjs` | Automated tests: every skill and enemy kind triggered, sigil chains and push-crashes, forecast and hover-preview checks, all 18 relics and 12 skills, full-campaign bot playthroughs, boss-threshold regression, mid-battle save roundtrip, corrupt/forged saves, determinism, all-English and offline scans |
+| `tests/run.mjs` | Automated tests: every skill and enemy kind triggered, sigil chains and push-crashes, forecast and hover-preview checks, all 20 relics and 12 skills, full-campaign bot playthroughs, boss-threshold regression, mid-battle save roundtrip, corrupt/forged saves, determinism, all-English and offline scans |
 | `main.ts` | make.fun entry program: copies `game/` + `screenshots/` to the output dir, writes `dossier.json` |
 | `vendor/makefun-game.ts` | Official kit library, unchanged |
 
@@ -109,7 +112,7 @@ by keyboard, **H** help, **M** mute, **Esc** cancels.
 
 ```sh
 python3 -m http.server --directory game 8080   # then open http://localhost:8080
-node tests/run.mjs                             # 632 automated tests
+node tests/run.mjs                             # 659 automated tests
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts   # build the dossier
 ```
 
