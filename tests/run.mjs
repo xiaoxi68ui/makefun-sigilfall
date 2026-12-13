@@ -1,6 +1,6 @@
 // SIGILFALL automated tests: node tests/run.mjs
 // Covers data integrity, every hero skill, every enemy kind's intent and
-// activation, sigils/chains/push-crash/block/forecast, all 18 relics,
+// activation, sigils/chains/push-crash/block/forecast, all 20 relics,
 // full-campaign bot playthroughs on several seeds, mid-battle save/resume,
 // corrupt and forged saves, determinism, and all-English/offline scans.
 import { createRequire } from 'node:module';
@@ -34,7 +34,7 @@ function botRound(s) { s = L.greedyBotTurn(s).state; return endRound(s); }
 eq(Object.keys(L.HEROES).length, 4, 'four heroes');
 eq(Object.keys(L.ENEMIES).length, 12, 'eleven enemy kinds plus boss');
 eq(L.MAPS.length, 12, 'twelve maps');
-eq(Object.keys(L.RELICS).length, 18, 'eighteen relics');
+eq(Object.keys(L.RELICS).length, 20, 'twenty relics');
 eq(Object.keys(L.SKILLS).length, 12, 'twelve hero skills');
 for (const [kind, h] of Object.entries(L.HEROES)) {
   ok(h.hp > 0 && h.move > 0 && h.basic.dmg > 0, `hero ${kind} stats`);
@@ -562,6 +562,7 @@ for (let map = 0; map < 12; map++) {
 {
   let s = freshBattle(0);
   s.phase = 'enemy'; s.enemyQueue = []; s.round = 3;
+  s.units.forEach(u => { if (u.side === 'enemy') u.enemyActedRound = 3; });
   const w = hero(s, 'warden'); w.block = 7; w.cooldowns.shieldWall = 2;
   const back = L.deserialize(L.serialize(s));
   eq(back.phase, 'enemy', '8 empty-queue enemy phase preserved');
@@ -975,7 +976,7 @@ const intentAttack = (e, target, from, path = []) => {
 }
 { // metronome chain>=2
   for (const [sigils,want] of [
-    [[{x:3,y:1,element:'BURN',ownerId:'warden',seq:1},{x:3,y:2,element:'FROST',ownerId:'warden',seq:2}],2],
+    [[{x:3,y:1,element:'BURN',ownerId:'warden',seq:1},{x:3,y:2,element:'FROST',ownerId:'warden',seq:2}],1],
     [[{x:3,y:1,element:'BURN',ownerId:'warden',seq:1},{x:3,y:2,element:'FROST',ownerId:'warden',seq:2},{x:4,y:1,element:'SHOCK',ownerId:'warden',seq:3}],1]]) {
     let s=freshBattle(0); s.relics=['metronome'];
     const w=hero(s,'warden'); w.x=1;w.y=1;
@@ -1170,7 +1171,7 @@ const intentAttack = (e, target, from, path = []) => {
   });
   const v2=L.deserialize(JSON.stringify({version:2,mapIndex:3,nextMapIndex:7,phase:'campaign'}));
   eq(v2.mapId,'hookyard','20 v2 mapIndex unchanged');
-  eq(v2.nextMapIndex,7,'20 v2 nextMapIndex unchanged');
+  eq(v2.nextMapIndex,4,'20 v2 forged nextMapIndex clamped to mapIndex+1');
   eq(L.VERSION,2,'20 VERSION is 2');
   // mid-battle v1 boss save resumes on the boss map with units intact
   let boss=freshBattle(11);
@@ -1179,9 +1180,9 @@ const intentAttack = (e, target, from, path = []) => {
   const backBoss=L.deserialize(JSON.stringify(rawBoss));
   eq(backBoss.mapIndex,11,'20 v1 boss save migrates to index 11');
   eq(backBoss.units.length,boss.units.length,'20 v1 boss save units intact');
-  // all 18 relics survive deserialize
+  // relics are progress-capped: map 0 cannot carry a full collection
   const allRelics=L.deserialize(JSON.stringify({version:2,phase:'campaign',relics:Object.keys(L.RELICS)}));
-  eq(allRelics.relics.length,18,'20 deserialize keeps 18 relics');
+  eq(allRelics.relics.length,0,'20 deserialize caps relics by progression (map 0: none)');
   // grade lines: S at 24000
   const graded=(dealt,rounds)=>{
     const s=L.createRun(1); s.phase='victory';
@@ -1448,6 +1449,112 @@ const intentAttack = (e, target, from, path = []) => {
     '22f perEnemy dmg + unattributed = totalIncoming');
   const hp0=w.hp; s=endRound(s);
   eq(hero(s,'warden').hp,hp0,'22f actual whiff equals perEnemy');
+}
+
+// ---------- 23. counterweight / thornWard / metronome-once / forged progress ----------
+{ // counterweight: hero push +1 tile, Toll pull unchanged
+  for (const [relics,wantX] of [[[],3],[['counterweight'],4]]) {
+    let s=freshBattle(0); s.relics=relics;
+    const w=hero(s,'warden'); w.x=1;w.y=0;
+    const e=enemies(s)[0]; killOthers(s,[e]); e.x=2;e.y=0;e.hp=30;e.maxHp=30;
+    const r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e.uid});
+    eq(r.state.units.find(u=>u.uid===e.uid).x,wantX,`23 counterweight push to x=${wantX}`);
+  }
+  let s=freshBattle(0); s.relics=['counterweight'];
+  const w=hero(s,'warden'); w.x=1;w.y=0;
+  const e=enemies(s)[0]; killOthers(s,[e]); e.x=3;e.y=0;e.hp=30;e.maxHp=30;
+  const r=L.applyAction(s,{type:'skill',unitId:w.uid,skillId:'toll'});
+  eq(r.state.units.find(u=>u.uid===e.uid).x,2,'23 counterweight does not extend Toll pull');
+}
+{ // thornWard: full absorb bites back, partial does not; forecast=actual
+  for (const [block,wantEnemyHp] of [[10,12],[2,14]]) {
+    let s=freshBattle(0); s.relics=['thornWard'];
+    const w=hero(s,'warden'); w.x=2;w.y=3;w.block=block;
+    const e=enemies(s)[0]; killOthers(s,[e]); e.x=3;e.y=3;e.hp=14;e.maxHp=14;
+    hero(s,'pyre').x=0;hero(s,'pyre').y=0;hero(s,'mender').x=0;hero(s,'mender').y=6;
+    hero(s,'skirmisher').x=8;hero(s,'skirmisher').y=6;
+    intentAttack(e,w,{x:3,y:3});
+    const f=L.forecast(s).heroes.find(h=>h.unitId===w.uid);
+    eq(f.incoming,4,'23 thornWard forecast incoming 4');
+    const hp0=w.hp; s=endRound(s);
+    eq(s.units.find(u=>u.uid===e.uid).hp,wantEnemyHp,`23 thornWard enemy hp block=${block}`);
+    eq(hp0-hero(s,'warden').hp,f.net,'23 thornWard actual net equals forecast');
+  }
+  // thorn kill stops the chainhook pull
+  let s=freshBattle(3); s.relics=['thornWard'];
+  const ch=enemies(s).find(u=>u.kind==='chainhook'); killOthers(s,[ch]);
+  ch.x=4;ch.y=0;ch.hp=2;
+  const w=hero(s,'warden'); w.x=1;w.y=0;w.block=10;
+  intentAttack(ch,w,{x:4,y:0});
+  s=endRound(s);
+  eq(s.units.find(u=>u.uid===ch.uid).alive,false,'23 thornWard kills chainhook');
+  eq(hero(s,'warden').x,1,'23 thornWard kill prevents pull');
+}
+{ // metronome once per round + field sync
+  let s=freshBattle(0); s.relics=['metronome']; s.metronomeRound=s.round;
+  const w=hero(s,'warden'); w.x=1;w.y=1;
+  s.units.filter(u=>u.side==='hero').forEach(h=>Object.keys(h.cooldowns).forEach(k=>h.cooldowns[k]=2));
+  const e=enemies(s)[0]; e.x=2;e.y=1;e.hp=40;e.maxHp=40;
+  s.sigils=[{x:3,y:1,element:'BURN',ownerId:'warden',seq:1},
+            {x:3,y:2,element:'FROST',ownerId:'warden',seq:2},
+            {x:4,y:1,element:'SHOCK',ownerId:'warden',seq:3}];
+  const r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e.uid});
+  eq(hero(r.state,'warden').cooldowns.shieldWall,2,'23 metronome second chain same round does nothing');
+  eq(L.createRun(1).metronomeRound,-1,'23 metronomeRound init');
+  eq(L.deserialize(L.serialize(s)).metronomeRound,s.round,'23 metronomeRound roundtrips');
+}
+{ // forged progression cannot skip maps
+  let s=freshBattle(0);
+  const forged=JSON.parse(L.serialize(s));
+  forged.nextMapIndex=11;
+  eq(L.deserialize(JSON.stringify(forged)).nextMapIndex,1,'23 forged nextMapIndex clamped to mapIndex+1');
+  forged.mapIndex=5; forged.nextMapIndex=0;
+  const clean=L.deserialize(JSON.stringify(forged));
+  eq(clean.nextMapIndex,5,'23 forged nextMapIndex below mapIndex raised');
+  eq(clean.relics.length,0,'23 relic progress cap at map 0');
+}
+
+{ // audit fixes: forged victory / wall sigil / dup rewards / queue truncation
+  const forged=L.deserialize(JSON.stringify({version:2,phase:'victory',
+    mapIndex:11,nextMapIndex:11,units:[],ledger:{mapsCleared:12,kills:999}}));
+  ok(forged.phase!=='victory','24 forged victory without dead boss rejected');
+  let s=freshBattle(0);
+  const raw=JSON.parse(L.serialize(s));
+  raw.sigils=[{x:4,y:3,element:'BURN',ownerId:'pyre',seq:1},
+              {x:1,y:1,element:'FROST',ownerId:'warden',seq:2}];
+  const clean=L.deserialize(JSON.stringify(raw));
+  eq(clean.sigils.length,1,'24 wall sigil stripped on deserialize');
+  eq(clean.sigils[0].element,'FROST','24 legal sigil kept');
+  raw.phase='reward'; raw.mapIndex=0;
+  raw.rewardChoices=[{id:'relic:metronome'},{id:'relic:metronome'},{id:'heal'}];
+  // objective not met -> reward phase rejected, but choices deduped first
+  const clean2=L.deserialize(JSON.stringify(raw));
+  ok(!clean2.rewardChoices || clean2.rewardChoices.length<=2,
+    '24 duplicate reward choices deduped');
+  // truncated enemy queue: unacted enemies rejoin, acted do not replay
+  let s2=freshBattle(0);
+  const r=L.endPlayerPhase(s2); s2=r.state;
+  const queueBefore=[...s2.enemyQueue];
+  const raw2=JSON.parse(L.serialize(s2));
+  raw2.enemyQueue=queueBefore.slice(0,1);
+  const first=s2.units.find(u=>u.uid===queueBefore[0]);
+  raw2.units.forEach(u=>{ if(u.uid===queueBefore[1]) u.enemyActedRound=s2.round; });
+  const clean3=L.deserialize(JSON.stringify(raw2));
+  eq(clean3.enemyQueue.length,queueBefore.length-1,
+    '24 truncated queue refilled except acted enemy');
+  ok(!clean3.enemyQueue.includes(queueBefore[1]),
+    '24 acted enemy not replayed after refresh');
+  ok(first && clean3.enemyQueue.includes(first.uid),'24 queued enemy kept');
+}
+{ // metronome chain of exactly 2 sigils total triggers (source + 1)
+  let s=freshBattle(0); s.relics=['metronome'];
+  const w=hero(s,'warden'); w.x=1;w.y=1;
+  s.units.filter(u=>u.side==='hero').forEach(h=>Object.keys(h.cooldowns).forEach(k=>h.cooldowns[k]=3));
+  const e=enemies(s)[0]; e.x=2;e.y=1;e.hp=40;e.maxHp=40;
+  s.sigils=[{x:3,y:1,element:'BURN',ownerId:'warden',seq:1},
+            {x:3,y:2,element:'FROST',ownerId:'warden',seq:2}];
+  const r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e.uid});
+  eq(hero(r.state,'warden').cooldowns.shieldWall,2,'24 metronome 2-sigil chain triggers');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
