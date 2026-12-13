@@ -577,7 +577,8 @@
     cinderBoots: '#ffb02e', highBanner: '#ff3b57', longArm: '#c084fc',
     secondWind: '#5eead4', sigilInk: '#a78bfa', warDrum: '#ff8a5c',
     shatterplate: '#9fd8e8', longFuse: '#ff9a3d', bloodLedger: '#e5484d',
-    graveTithe: '#b8c4a8', metronome: '#ffd23e', vigilCandle: '#ffe9b8'
+    graveTithe: '#b8c4a8', metronome: '#ffd23e', vigilCandle: '#ffe9b8',
+    counterweight: '#f2b33d', thornWard: '#7ee787'
   };
   function drawRelicIcon(ctx, id, cx, cy, size, time) {
     var col = RELIC_COLORS[id] || C.amber;
@@ -870,6 +871,36 @@
         ctx.closePath(); ctx.fill();
         ctx.fillStyle = '#8a6420';
         ctx.fillRect(-11, 16, 22, 3.2);
+        break;
+      }
+      case 'counterweight': { /* hanging weight on a beam, arrow east */
+        ctx.lineWidth = 3.4;
+        ctx.beginPath(); ctx.moveTo(-16, -14); ctx.lineTo(16, -14); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-10, -14); ctx.lineTo(-10, -2); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-17, 12); ctx.lineTo(-3, 12); ctx.lineTo(-6, -2);
+        ctx.lineTo(-14, -2); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#ffe1a1'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(2, 4); ctx.lineTo(15, 4); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(15, -2); ctx.lineTo(21, 4); ctx.lineTo(15, 10);
+        ctx.closePath(); ctx.fillStyle = '#ffe1a1'; ctx.fill();
+        break;
+      }
+      case 'thornWard': { /* shield sprouting thorns */
+        ctx.beginPath();
+        ctx.moveTo(0, -17); ctx.lineTo(13, -11); ctx.lineTo(13, 3);
+        ctx.quadraticCurveTo(13, 13, 0, 18);
+        ctx.quadraticCurveTo(-13, 13, -13, 3);
+        ctx.lineTo(-13, -11); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#d9f99d'; ctx.lineWidth = 3;
+        [[-13,-6,-21,-11],[13,-6,21,-11],[-12,6,-20,5],[12,6,20,5],[0,-17,0,-22]]
+          .forEach(function (t) {
+            ctx.beginPath(); ctx.moveTo(t[0], t[1]); ctx.lineTo(t[2], t[3]);
+            ctx.stroke();
+          });
+        ctx.fillStyle = 'rgba(20,40,24,0.75)';
+        ctx.beginPath(); ctx.arc(0, 0, 5.5, 0, Math.PI * 2); ctx.fill();
         break;
       }
       default: /* generic sigil diamond */
@@ -2092,7 +2123,7 @@
       /* curved arrow, numbered at the source to match its badge */
       var dashOff = reducedMotion ? 0 : -time * 46;
       ctx.save();
-      ctx.strokeStyle = 'rgba(255,46,136,0.95)';
+      ctx.strokeStyle = 'rgba(255,46,136,' + (ui && ui.shotClean ? 0.5 : 0.95) + ')';
       ctx.lineWidth = 4.4;
       ctx.setLineDash([11, 8]);
       ctx.lineDashOffset = dashOff;
@@ -2455,7 +2486,7 @@
     var selH = boss ? 264 : 282;
     var sel = null;
     units(state).forEach(function (u) { if (idOf(u) === ui.selectedId) sel = u; });
-    panelBox(ctx, x, sy, w, selH, sel ? 'SELECTED' : 'YOUR PARTY');
+    panelBox(ctx, x, sy, w, selH, sel ? (ui.selectedIsEnemy ? 'INSPECT — ENEMY' : 'SELECTED') : 'YOUR PARTY');
     if (sel) {
       var kind = kindOf(sel);
       ctx.save();
@@ -2520,7 +2551,7 @@
         });
       });
       if (!actions.length) {
-        text(ctx, 'No actions available.', x + w / 2, sy + 190,
+        text(ctx, ui.selectedIsEnemy ? 'Click a hero to command.' : 'No actions available.', x + w / 2, sy + 190,
           '700 15px ' + SANS, C.faint, 'center');
       }
     } else {
@@ -2597,7 +2628,7 @@
     ctx.strokeStyle = C.amber;
     ctx.lineWidth = 3.2;
     ctx.stroke();
-    ctx.font = '900 54px ' + SANS;
+    ctx.font = '900 62px ' + SANS;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.shadowColor = 'rgba(255,106,42,0.85)';
@@ -2613,7 +2644,7 @@
     ctx.fillText(ui.lethal.text, 0, -13);
     ctx.shadowBlur = 0;
     if (ui.lethal.sub) {
-      text(ctx, ui.lethal.sub, 0, 26, '900 17px ' + SANS, '#ffe1a1', 'center');
+      text(ctx, ui.lethal.sub, 0, 28, '900 19px ' + SANS, '#ffe1a1', 'center');
     }
     ctx.restore();
   }

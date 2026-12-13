@@ -278,7 +278,13 @@
           !hu.intent.cancelled) {
         var tgt = hu.intent.targetId === 'bell' ? 'the bell'
           : (unitById(hu.intent.targetId) || {}).name || 'a hero';
-        return hu.name + ' intent: hit ' + tgt + ' for ' + hu.intent.dmg +
+        var exact = hu.intent.dmg;
+        try {
+          L.forecast(s).perEnemy.forEach(function (pe) {
+            if (pe.enemyId === hu.uid) exact = pe.total;
+          });
+        } catch (e) { /* keep static preview */ }
+        return hu.name + ' intent: hit ' + tgt + ' for exactly ' + exact +
           (hu.intent.push ? ' and push ' + hu.intent.push : '') +
           '. Kill, push, root or stun to spoil it.';
       }
@@ -605,10 +611,14 @@
               'The first wound pays for itself'],
             graveTithe: ['Every kill: killer gains 2 block',
               'Chain kills stack the tithe'],
-            metronome: ['Chain of 2+ sigils: all cooldowns -1',
+            metronome: ['Once/round chain 2+: all cooldowns -1',
               'Every hero skill readies sooner'],
             vigilCandle: ['Wait grants 3 block',
-              'Holding still is holding the line']
+              'Holding still is holding the line'],
+            counterweight: ['Hero pushes shove 1 tile farther',
+              'Mace push 1 \u2192 2, WARD shove 1 \u2192 2'],
+            thornWard: ['Fully absorbed attack: attacker takes 2',
+              'Block becomes a weapon']
           };
           consequence = (RELIC_CONS[c.relicId] || ['A permanent boon']).concat([
             'Relics owned ' + (s.relics || []).length + ' \u2192 ' +
@@ -639,7 +649,10 @@
           metronome: ['chain 2+ cd -1', 'chain 2+ cd -1',
             'chain 2+ cd -1', 'chain 2+ cd -1'],
           vigilCandle: ['Wait +3 BLK', 'Wait +3 BLK', 'Wait +3 BLK',
-            'Wait +3 BLK']
+            'Wait +3 BLK'],
+          counterweight: ['push +1 tile', '\u2014', '\u2014', '\u2014'],
+          thornWard: ['absorb \u2192 2 dmg', 'absorb \u2192 2 dmg',
+            'absorb \u2192 2 dmg', 'absorb \u2192 2 dmg']
         };
         var heroRows = (s.party || []).map(function (pp, hi) {
           var now = Math.max(0, pp.hp);
@@ -715,7 +728,24 @@
     } else if (sel) {
       selStats = 'HP ' + sel.hp + '/' + sel.maxHp + ' · Move ' + sel.move +
         '\nRange ' + sel.range + ' · Damage ' + sel.dmg;
-      selPassive = enemyDef(sel.kind).desc || '';
+      var contrib = null;
+      forecastPerEnemy.forEach(function (pe) {
+        if (pe.enemyId === sel.uid) contrib = pe;
+      });
+      var intentLine = 'Intent: none telegraphed.';
+      if (sel.intent && sel.intent.type === 'attack') {
+        var tgtName = sel.intent.targetId === 'bell' ? 'the bell'
+          : ((unitById(sel.intent.targetId) || {}).name || 'a hero');
+        intentLine = 'Intent: hits ' + tgtName + ' for exactly ' +
+          (contrib ? contrib.total : sel.intent.dmg) +
+          ' (forecast-simulated)' +
+          (sel.intent.pull ? ', then pulls 1' : '') +
+          (sel.intent.push ? ', then pushes ' + sel.intent.push : '') + '.';
+      } else if (sel.intent) {
+        intentLine = 'Intent: ' + sel.intent.type +
+          ' — no damage telegraphed.';
+      }
+      selPassive = (enemyDef(sel.kind).desc || '') + ' ' + intentLine;
     }
     var canAttack = heroes().filter(function (u) { return !u.acted; });
     var movedWaiting = heroes().filter(function (u) {
@@ -765,6 +795,7 @@
         selectedStats: selStats,
         selectedPassive: selPassive,
         selectedSigil: selSigil,
+        selectedIsEnemy: !!(sel && sel.side === 'enemy'),
         coach: coachText(),
         coachRight: G.screen === 'battle'
           ? 'Tab hero · 1-5 actions · E end turn · H help · M mute'
@@ -837,12 +868,14 @@
       case 'chainProof': case 'detonate': return 0.32;
       case 'shatter': case 'shatterplate': return 0.3;
       case 'bloodLedger': case 'graveTithe': case 'metronome':
+      case 'thornWard':
       case 'vigil': case 'vigilCandle': case 'longFuse': return 0.28;
       case 'heal': case 'block': return 0.24;
       case 'emberPaint': case 'pushImmune': case 'intentWeakened':
       case 'spawnDelayed': case 'spawnDropped': return 0.18;
       case 'objective': case 'victory': case 'defeat': return 0.7;
       case 'invalid': case 'wait': case 'sigilFade': case 'telegraph':
+      case 'sigilOverwrite':
         return 0.05;
       default: return 0.2;
     }
@@ -1019,6 +1052,9 @@
         if (A) A.play('heal');
         break;
       case 'swift': R.floater(c.x, c.y - 66, 'SWIFT +MOVE', '#c084fc', false); break;
+      case 'sigilOverwrite':
+        R.floater(c.x, c.y - 66, String(ev.element || 'SIGIL') + ' OVERWRITTEN', '#9aa7bf', false);
+        break;
       case 'warDrum': R.floater(c.x, c.y - 66, 'WAR DRUM +2', '#ffb02e', false); break;
       case 'objective':
         R.floater(444, 300, 'OBJECTIVE COMPLETE', '#ffd23e', true);
@@ -1080,6 +1116,10 @@
         break;
       case 'vigil': case 'vigilCandle':
         R.floater(c.x, c.y - 70, 'VIGIL +3 BLK', '#ffe1a1', false);
+        break;
+      case 'thornWard':
+        R.floater(c.x, c.y - 70, 'THORN WARD -2', '#7ee787', false);
+        if (A) A.play('sigil');
         break;
       case 'metronome':
         R.floater(c.x, c.y - 70, 'METRONOME CD -1', '#ffe14d', false);
@@ -1929,6 +1969,8 @@
       G.ledgerMini = null;
       refreshPosCache();
       select('warden', true);
+      G.lethal = { text: 'TOLL AT 20 HP',
+        sub: 'Bellkeeper 38/60 \u00b7 spoil the 8-damage intent' };
       G.coachMsg = 'Bellkeeper 38/60, past the first TOLL — ' +
         'spoil an intent before the 33% toll at 20 HP.';
       G.coachUntil = Infinity;
