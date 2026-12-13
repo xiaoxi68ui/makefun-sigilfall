@@ -1248,8 +1248,8 @@
       ];
       refreshPosCache();
       select('warden', true);
-      G.coachMsg = 'Bellkeeper 38/60, past the first TOLL. ' +
-        'E3 + E4 = 7 DMG on Mender — spoil one before the 33% toll.';
+      G.coachMsg = 'Bellkeeper 38/60, past the first TOLL — ' +
+        'spoil an intent before the 33% toll at 20 HP.';
       G.coachUntil = Infinity;
       return true;
     }
@@ -1270,16 +1270,17 @@
       return true;
     }
     if (name === 'reward') {
-      /* after Battle 1: no relics yet, so relic cards read 0 -> 1 */
-      state = L.startBattle(L.createRun(20261214), 0);
+      /* after Battle 3 (Gate Run): Ember Heart + Iron Boots owned, so
+         relic cards read 2 -> 3, matching the Battle 4 map screen */
+      state = L.startBattle(L.createRun(20261214), 2);
       state.phase = 'reward';
       state.units = [];
       state.party[0].hp = 22; state.party[1].hp = 16;
       state.party[2].hp = 18; state.party[3].hp = 15;
-      state.relics = [];
-      state.ledger = { rounds: 3, damageDealt: 52, damageTaken: 13,
-        sigilsSprung: 6, chains: 2, kills: 4, heals: 5,
-        mapsCleared: 1, heroesDowned: 0 };
+      state.relics = ['emberHeart', 'ironBoots'];
+      state.ledger = { rounds: 11, damageDealt: 214, damageTaken: 47,
+        sigilsSprung: 19, chains: 9, kills: 13, heals: 12,
+        mapsCleared: 3, heroesDowned: 0 };
       state.rewardChoices = [
         { id: 'relic:frostbrand', type: 'relic', relicId: 'frostbrand',
           name: L.RELICS.frostbrand.name, desc: L.RELICS.frostbrand.desc },
@@ -1291,7 +1292,7 @@
       G.state = state;
       G.screen = 'reward';
       G.lethal = null;
-      G.coachMsg = 'Ember Yard is quiet. Pick 1 of 3 rewards.';
+      G.coachMsg = 'The Gate Run is quiet. Pick 1 of 3 rewards.';
       G.coachUntil = Infinity;
       return true;
     }
