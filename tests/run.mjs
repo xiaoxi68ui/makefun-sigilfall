@@ -1,6 +1,6 @@
 // SIGILFALL automated tests: node tests/run.mjs
 // Covers data integrity, every hero skill, every enemy kind's intent and
-// activation, sigils/chains/push-crash/block/forecast, all 12 relics,
+// activation, sigils/chains/push-crash/block/forecast, all 18 relics,
 // full-campaign bot playthroughs on several seeds, mid-battle save/resume,
 // corrupt and forged saves, determinism, and all-English/offline scans.
 import { createRequire } from 'node:module';
@@ -32,13 +32,13 @@ function botRound(s) { s = L.greedyBotTurn(s).state; return endRound(s); }
 
 // ---------- data integrity ----------
 eq(Object.keys(L.HEROES).length, 4, 'four heroes');
-eq(Object.keys(L.ENEMIES).length, 9, 'eight enemy kinds plus boss');
-eq(L.MAPS.length, 9, 'nine maps');
-eq(Object.keys(L.RELICS).length, 12, 'twelve relics');
-eq(Object.keys(L.SKILLS).length, 8, 'eight hero skills');
+eq(Object.keys(L.ENEMIES).length, 12, 'eleven enemy kinds plus boss');
+eq(L.MAPS.length, 12, 'twelve maps');
+eq(Object.keys(L.RELICS).length, 18, 'eighteen relics');
+eq(Object.keys(L.SKILLS).length, 12, 'twelve hero skills');
 for (const [kind, h] of Object.entries(L.HEROES)) {
   ok(h.hp > 0 && h.move > 0 && h.basic.dmg > 0, `hero ${kind} stats`);
-  eq(h.skills.length, 2, `hero ${kind} has two skills`);
+  eq(h.skills.length, 3, `hero ${kind} has three skills`);
   for (const sk of h.skills) ok(L.SKILLS[sk], `skill ${sk} exists`);
   ok(['FROST', 'BURN', 'WARD', 'SHOCK'].includes(h.element), `hero ${kind} sigil element`);
 }
@@ -101,6 +101,12 @@ for (const m of L.MAPS) {
     aegisBloom: s => ({ type: 'skill', unitId: hero(s, 'mender').uid, skillId: 'aegisBloom', targetId: hero(s, 'warden').uid }),
     dashStrike: s => { const t = L.legalTargets(s, hero(s, 'skirmisher').uid, 'dashStrike')[0]; return { type: 'skill', unitId: hero(s, 'skirmisher').uid, skillId: 'dashStrike', x: t.x, y: t.y, targetId: t.targetId }; },
     fanOfKnives: s => ({ type: 'skill', unitId: hero(s, 'skirmisher').uid, skillId: 'fanOfKnives' }),
+    toll: s => ({ type: 'skill', unitId: hero(s, 'warden').uid, skillId: 'toll' }),
+    backdraft: s => { const py = hero(s, 'pyre');
+      s.sigils = [{ x: py.x + 1, y: py.y, element: 'BURN', ownerId: 'pyre', seq: 1 }];
+      return { type: 'skill', unitId: py.uid, skillId: 'backdraft', x: py.x + 1, y: py.y }; },
+    cleanse: s => ({ type: 'skill', unitId: hero(s, 'mender').uid, skillId: 'cleanse', targetId: hero(s, 'warden').uid }),
+    swapStep: s => ({ type: 'skill', unitId: hero(s, 'skirmisher').uid, skillId: 'swapStep', targetId: hero(s, 'warden').uid }),
   };
   for (const [skillId, make] of Object.entries(skillUses)) {
     let s = freshBattle(0);
@@ -165,7 +171,7 @@ for (const m of L.MAPS) {
 // ---------- every enemy kind: intent + activation ----------
 {
   const seen = new Set();
-  for (let map = 0; map < 9; map++) {
+  for (let map = 0; map < 12; map++) {
     let s = freshBattle(map, 7);
     for (const u of enemies(s)) seen.add(u.kind);
     let guard = 0;
@@ -180,7 +186,7 @@ for (const m of L.MAPS) {
 }
 
 // ---------- full campaign bot playthroughs ----------
-for (const seed of [1, 42, 20261214]) {
+for (const seed of [1, 42, 20261214, 7, 99, 123]) {
   let s = L.createRun(seed);
   let guard = 0;
   while (guard++ < 400 && s.phase !== 'victory' && s.phase !== 'defeat') {
@@ -213,7 +219,7 @@ for (const relicId of Object.keys(L.RELICS)) {
 
 // ---------- boss phase threshold: bot must not stall above 66% ----------
 {
-  let s = freshBattle(8, 1);
+  let s = freshBattle(11, 1); // boss map
   let guard = 0;
   while (s.phase === 'player' && guard++ < 40) s = botRound(s);
   ok(s.phase !== 'player', `boss battle ends instead of stalling (phase ${s.phase}, round ${s.round})`);
@@ -501,7 +507,7 @@ for (const m of L.MAPS) {
 }
 
 // 6. Wait-only loses every map; enrage is telegraphed in intent damage.
-for (let map = 0; map < 9; map++) {
+for (let map = 0; map < 12; map++) {
   let s = freshBattle(map);
   let guard = 0;
   while (s.phase === 'player' && guard++ < 40) {
@@ -524,13 +530,13 @@ for (let map = 0; map < 9; map++) {
   hero(s, 'skirmisher').x = 0; hero(s, 'skirmisher').y = 6;
   L.computeIntents(s);
   eq(e.intent.dmg, 5, '6 enrage baked into telegraphed intent dmg');
-  let d = freshBattle(4); d.round = 3;
+  let d = freshBattle(5); d.round = 3; // ember surge, survive
   eq(L.enrageBonus(d), 1, '6 survive enrage from round 3');
 }
 
 // 7. Boss summons telegraph immediately and act in the coming phase.
 {
-  let s = freshBattle(8);
+  let s = freshBattle(11);
   const boss = enemies(s).find(u => u.kind === 'bellkeeper');
   boss.hp = 39;
   const w = hero(s, 'warden'); w.x = 4; w.y = 2;
@@ -616,20 +622,28 @@ for (let map = 0; map < 9; map++) {
   ok(cleanE.intent.dmg <= 5, '9 forged intent dmg clamped to def');
   eq(cleanE.intent.push, 0, '9 forged intent push clamped to def');
   eq(cleanE.intent.aoe, false, '9 forged intent aoe clamped to def');
-  ok(cleanE.intent.path.every((step, i) => {
-    const prev = i === 0 ? cleanE : cleanE.intent.path[i - 1];
-    return Math.abs(step.x - prev.x) + Math.abs(step.y - prev.y) === 1;
-  }), '9 forged intent path adjacency validated');
-  ok(Math.abs(cleanE.intent.fromTile.x - cleanE.x) +
-     Math.abs(cleanE.intent.fromTile.y - cleanE.y) <= cleanE.move + 2,
-    '9 forged intent fromTile cannot teleport');
+  ok(cleanE.intent.path.every((step, i, arr) => i === 0 ||
+    Math.abs(step.x - arr[i - 1].x) + Math.abs(step.y - arr[i - 1].y) === 1),
+    '9 forged intent path internal adjacency validated');
+  // A far fromTile is only a re-path destination: activation walks
+  // at most the move allowance toward it, never teleports there.
+  {
+    let stepped = L.endPlayerPhase(clean).state;
+    const before = { x: cleanE.x, y: cleanE.y };
+    let guard = 0;
+    while (stepped.phase === 'enemy' && guard++ < 60)
+      stepped = L.enemyStep(stepped).state;
+    const afterE = stepped.units.find(u => u.uid === 'e7');
+    ok(Math.abs(afterE.x - before.x) + Math.abs(afterE.y - before.y) <=
+      cleanE.move, '9 far fromTile cannot teleport the enemy');
+  }
   eq(JSON.stringify(clean.terrain), JSON.stringify(L.MAPS[1].terrain),
     '9 forged all-floor terrain reverted, bell restored');
   ok(L.bellPos(clean), '9 defend bell cannot be erased');
 }
 {
   // boss-painted ember preserved, other terrain deviations reverted
-  let s = freshBattle(8);
+  let s = freshBattle(11);
   const forged = JSON.parse(L.serialize(s));
   const rows = forged.terrain.map(r => [...r]);
   rows[1][0] = 'E'; // '.' -> 'E': legal boss paint
@@ -699,7 +713,7 @@ for (let map = 0; map < 9; map++) {
 
 // 11. Survive win is checked before round-start burn.
 {
-  let s = freshBattle(4); // survive 5
+  let s = freshBattle(5); // ember surge, survive 5
   s.round = 5; s.phase = 'enemy'; s.enemyQueue = [];
   const w = hero(s, 'warden'); w.hp = 2; w.statuses.burn = 5;
   const r = L.enemyStep(s);
@@ -709,7 +723,7 @@ for (let map = 0; map < 9; map++) {
 
 // 12. Rout requires no future reinforcements.
 {
-  let s = freshBattle(7); // bulwark line, reinforcement round 3
+  let s = freshBattle(9); // bulwark line, reinforcement round 3
   enemies(s).forEach(u => { u.alive = false; u.hp = 0; });
   s.pendingSpawns = [];
   eq(s.round, 1, '12 staged before reinforcement round');
@@ -879,6 +893,561 @@ for (let map = 0; map < 9; map++) {
   r = L.applyAction(s3, { type: 'skill', unitId: md3.uid,
     skillId: 'mend', targetId: w3.uid });
   eq(hero(r.state, 'warden').block, 0, '17 Mend at full HP grants no block');
+}
+
+const killOthers = (s, keep) => enemies(s).forEach(u => {
+  if (!keep.includes(u)) { u.alive = false; u.hp = 0; }
+});
+const intentAttack = (e, target, from, path = []) => {
+  e.intent = { type: 'attack', targetId: target.uid || target,
+    targetTile: { x: target.x, y: target.y }, fromTile: from, path,
+    dmg: 0, dmgMod: 0, push: e.push || 0, pull: e.pull || 0,
+    aoe: false, cancelled: false };
+};
+
+// ---------- 18. new relics ----------
+{ // shatterplate crash 3 vs 1
+  for (const [relics,want] of [[[],6],[['shatterplate'],8]]) {
+    let s=freshBattle(0); s.relics=relics;
+    const w=hero(s,'warden'),e=enemies(s)[0];
+    w.x=2;w.y=3;e.x=3;e.y=3;e.hp=30;e.maxHp=30; // wall at 4,3
+    const r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e.uid});
+    eq(30-r.state.units.find(u=>u.uid===e.uid).hp,want,`18 shatterplate crash total ${want}`);
+  }
+}
+{ // longFuse diagonal chain
+  for (const [relics,wantChain] of [[[],false],[['longFuse'],true]]) {
+    let s=freshBattle(0); s.relics=relics;
+    const w=hero(s,'warden'); w.x=1;w.y=1;
+    const [e1,e2]=enemies(s); killOthers(s,[e1,e2]);
+    e1.x=2;e1.y=1;e1.hp=30;e1.maxHp=30;
+    e2.x=4;e2.y=1;e2.hp=30;e2.maxHp=30;
+    s.sigils=[{x:3,y:1,element:'BURN',ownerId:'warden',seq:1},
+              {x:4,y:2,element:'FROST',ownerId:'warden',seq:2}];
+    const r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e1.uid});
+    eq(r.events.some(ev=>ev.type==='chain'),wantChain,`18 longFuse diagonal chain=${wantChain}`);
+    eq(r.state.units.find(u=>u.uid===e2.uid).hp,wantChain?28:30,'18 longFuse chain damage 2');
+  }
+}
+{ // bloodLedger: forecast + actual, absorbed hit does not consume
+  let s=freshBattle(0); s.relics=['bloodLedger'];
+  const w=hero(s,'warden'); w.x=2;w.y=3;w.block=0;
+  const [e1,e2]=enemies(s); killOthers(s,[e1,e2]);
+  e1.x=3;e1.y=3;e2.x=2;e2.y=2;
+  hero(s,'pyre').x=0;hero(s,'pyre').y=0;hero(s,'mender').x=0;hero(s,'mender').y=6;
+  hero(s,'skirmisher').x=8;hero(s,'skirmisher').y=6;
+  intentAttack(e1,w,{x:3,y:3}); intentAttack(e2,w,{x:2,y:2});
+  const f=L.forecast(s).heroes.find(h=>h.unitId===w.uid);
+  eq(f.incoming,8,'18 bloodLedger forecast incoming 4+4');
+  eq(f.net,5,'18 bloodLedger forecast net 4 + (4-3 block)');
+  const hp0=w.hp; s=endRound(s);
+  eq(hp0-hero(s,'warden').hp,5,'18 bloodLedger actual equals forecast net');
+  eq(s.bloodLedgerRound,1,'18 bloodLedger round recorded');
+  // fully absorbed first hit does not consume it
+  let s2=freshBattle(0); s2.relics=['bloodLedger'];
+  const w2=hero(s2,'warden'); w2.x=2;w2.y=3;w2.block=10;
+  const e=enemies(s2)[0]; killOthers(s2,[e]); e.x=3;e.y=3;
+  intentAttack(e,w2,{x:3,y:3});
+  s2=endRound(s2);
+  eq(s2.bloodLedgerRound,-1,'18 bloodLedger not consumed by absorbed hit');
+  eq(hero(s2,'warden').hp,w2.hp,'18 absorbed hit dealt no HP damage');
+  // field sync: createRun/startBattle/deserialize
+  eq(L.createRun(1).bloodLedgerRound,-1,'18 bloodLedgerRound init');
+  const run=L.createRun(1); run.bloodLedgerRound=5;
+  eq(L.startBattle(run,0).bloodLedgerRound,-1,'18 bloodLedgerRound reset on battle');
+  let s3=freshBattle(0); s3.bloodLedgerRound=1;
+  eq(L.deserialize(L.serialize(s3)).bloodLedgerRound,1,'18 bloodLedgerRound roundtrips');
+}
+{ // graveTithe direct + sigil kill
+  let s=freshBattle(0); s.relics=['graveTithe'];
+  const w=hero(s,'warden'); w.x=2;w.y=3;
+  const e=enemies(s)[0]; e.x=3;e.y=3;e.hp=3;
+  let r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e.uid});
+  eq(hero(r.state,'warden').block,2,'18 graveTithe direct kill +2 block');
+  let s2=freshBattle(0); s2.relics=['graveTithe'];
+  const w2=hero(s2,'warden'); w2.x=1;w2.y=1;w2.dmg=1;
+  const e2=enemies(s2)[0]; e2.x=2;e2.y=1;e2.hp=4;e2.maxHp=4;
+  s2.sigils=[{x:3,y:1,element:'BURN',ownerId:'pyre',seq:1}];
+  r=L.applyAction(s2,{type:'attack',unitId:w2.uid,targetId:e2.uid});
+  eq(r.state.units.find(u=>u.uid===e2.uid).alive,false,'18 graveTithe sigil kill staged');
+  eq(hero(r.state,'pyre').block,2,'18 graveTithe sigil owner +2 block');
+  eq(hero(r.state,'warden').block,0,'18 graveTithe only the killer gains block');
+}
+{ // metronome chain>=2
+  for (const [sigils,want] of [
+    [[{x:3,y:1,element:'BURN',ownerId:'warden',seq:1},{x:3,y:2,element:'FROST',ownerId:'warden',seq:2}],2],
+    [[{x:3,y:1,element:'BURN',ownerId:'warden',seq:1},{x:3,y:2,element:'FROST',ownerId:'warden',seq:2},{x:4,y:1,element:'SHOCK',ownerId:'warden',seq:3}],1]]) {
+    let s=freshBattle(0); s.relics=['metronome'];
+    const w=hero(s,'warden'); w.x=1;w.y=1;
+    s.units.filter(u=>u.side==='hero').forEach(h=>Object.keys(h.cooldowns).forEach(k=>h.cooldowns[k]=2));
+    const e=enemies(s)[0]; e.x=2;e.y=1;e.hp=40;e.maxHp=40;
+    s.sigils=sigils;
+    const r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e.uid});
+    eq(hero(r.state,'warden').cooldowns.shieldWall,want,`18 metronome cooldown -> ${want}`);
+    eq(hero(r.state,'pyre').cooldowns.backdraft,want,'18 metronome applies to whole team');
+  }
+}
+{ // vigilCandle
+  let s=freshBattle(0); s.relics=['vigilCandle'];
+  const w=hero(s,'warden');
+  let r=L.applyAction(s,{type:'wait',unitId:w.uid});
+  eq(hero(r.state,'warden').block,3,'18 vigilCandle wait +3 block');
+  r=L.applyAction(r.state,{type:'wait',unitId:w.uid});
+  eq(hero(r.state,'warden').block,3,'18 vigilCandle cannot farm block');
+  let s2=freshBattle(0); s2.relics=['vigilCandle'];
+  const w2=hero(s2,'warden'); w2.moved=true; w2.acted=true;
+  r=L.applyAction(s2,{type:'wait',unitId:w2.uid});
+  eq(hero(r.state,'warden').block,0,'18 vigilCandle no block after move+act');
+}
+
+// ---------- 19. new enemies ----------
+{ // chainhook pull into WARD sigil: forecast = actual; ironBoots immune
+  for (const [relics,wantHp,wantX] of [[[],21,2],[['ironBoots'],18,1]]) {
+    let s=freshBattle(3); s.relics=relics;
+    const ch=enemies(s).find(u=>u.kind==='chainhook');
+    killOthers(s,[ch]);
+    const w=hero(s,'warden'); w.x=1;w.y=0;w.hp=20;
+    hero(s,'pyre').x=0;hero(s,'pyre').y=6;hero(s,'mender').x=1;hero(s,'mender').y=6;
+    hero(s,'skirmisher').x=2;hero(s,'skirmisher').y=6;
+    ch.x=4;ch.y=0;
+    s.sigils=[{x:2,y:0,element:'WARD',ownerId:'mender',seq:1}];
+    intentAttack(ch,w,{x:4,y:0});
+    eq(ch.intent.pull,1,'19 chainhook intent carries pull 1');
+    const f=L.forecast(s).heroes.find(h=>h.unitId===w.uid);
+    eq(f.incoming,2,'19 chainhook forecast incoming 2');
+    eq(f.net,relics.length?2:-1,'19 chainhook pull-into-WARD forecast net');
+    s=endRound(s);
+    eq(hero(s,'warden').hp,wantHp,'19 chainhook actual HP equals forecast');
+    eq(hero(s,'warden').x,wantX,'19 chainhook pull position / ironBoots immune');
+  }
+  // adjacent target stays put, no crash
+  let s=freshBattle(3);
+  const ch=enemies(s).find(u=>u.kind==='chainhook'); killOthers(s,[ch]);
+  const w=hero(s,'warden'); w.x=4;w.y=0; ch.x=5;ch.y=0;
+  intentAttack(ch,w,{x:5,y:0});
+  const r0=L.endPlayerPhase(s); let st=r0.state; const evs=[...r0.events];
+  let g=0; while(st.phase==='enemy'&&g++<10){const rr=L.enemyStep(st);st=rr.state;evs.push(...rr.events);}
+  eq(hero(st,'warden').x,4,'19 chainhook adjacent target not pulled');
+  ok(!evs.some(ev=>ev.type==='crash'),'19 chainhook adjacent pull does not crash');
+  // sanitize pull clamp + not bellLover
+  let s2=freshBattle(3);
+  const forged=JSON.parse(L.serialize(s2));
+  forged.units.filter(u=>u.side==='enemy').forEach(u=>{if(u.intent)u.intent.pull=9;});
+  const clean=L.deserialize(JSON.stringify(forged));
+  ok(clean.units.filter(u=>u.side==='enemy').every(u=>!u.intent||u.intent.pull===(u.kind==='chainhook'?1:0)),
+    '19 intent pull clamped to enemy def');
+  let s3=freshBattle(1); // defend
+  const e3=enemies(s3)[0]; killOthers(s3,[e3]);
+  e3.kind='chainhook';e3.range=3;e3.pull=1;e3.x=4;e3.y=2; // next to bell 4,3
+  s3.units.filter(u=>u.side==='hero').forEach((h,i)=>{h.x=i*2;h.y=6;});
+  L.computeIntents(s3);
+  ok(e3.intent.targetId!=='bell','19 chainhook does not hunt the bell');
+  eq(L.ENEMIES.chainhook.hp,13,'19 chainhook HP13');
+  eq(L.ENEMIES.chainhook.move,3,'19 chainhook move3');
+  eq(L.ENEMIES.chainhook.speed,5,'19 chainhook speed5');
+  eq(L.ENEMIES.chainhook.range,3,'19 chainhook range3');
+  eq(L.ENEMIES.chainhook.dmg,2,'19 chainhook dmg2');
+}
+{ // unchained chain-proof, direct sigil still triggers
+  eq(L.ENEMIES.unchained.hp,12,'19 unchained HP12');
+  eq(L.ENEMIES.unchained.move,4,'19 unchained move4');
+  eq(L.ENEMIES.unchained.speed,7,'19 unchained speed7');
+  eq(L.ENEMIES.unchained.dmg,4,'19 unchained dmg4');
+  ok(L.ENEMIES.unchained.desc.includes('stepping directly'),'19 unchained desc explains direct sigil');
+  let s=freshBattle(0);
+  const w=hero(s,'warden'); w.x=1;w.y=1;
+  const [e1,e2]=enemies(s); killOthers(s,[e1,e2]);
+  e1.x=2;e1.y=1;e1.hp=30;e1.maxHp=30;
+  e2.kind='unchained';e2.x=4;e2.y=2;e2.hp=12;e2.maxHp=12;
+  s.sigils=[{x:3,y:1,element:'BURN',ownerId:'warden',seq:1},
+            {x:4,y:1,element:'FROST',ownerId:'warden',seq:2}];
+  let r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e1.uid});
+  ok(r.events.some(ev=>ev.type==='chain'),'19 chain staged next to unchained');
+  ok(r.events.some(ev=>ev.type==='chainProof'&&ev.unitId===e2.uid),'19 chainProof event');
+  eq(r.state.units.find(u=>u.uid===e2.uid).hp,12,'19 unchained takes no chain damage');
+  // direct step onto sigil triggers
+  let s2=freshBattle(0);
+  const w2=hero(s2,'warden'); w2.x=1;w2.y=1;w2.dmg=1;
+  const u=enemies(s2)[0]; killOthers(s2,[u]);
+  u.kind='unchained';u.x=2;u.y=1;u.hp=12;u.maxHp=12;
+  s2.sigils=[{x:3,y:1,element:'BURN',ownerId:'warden',seq:1}];
+  r=L.applyAction(s2,{type:'attack',unitId:w2.uid,targetId:u.uid});
+  eq(r.state.units.find(x=>x.uid===u.uid).hp,12-1-4,'19 unchained direct sigil triggers for 4');
+  eq(r.state.units.find(x=>x.uid===u.uid).statuses.burn,2,'19 unchained direct sigil applies burn');
+}
+{ // gravekeeper rage, cap, bellLover, forecast rage mid-phase
+  eq(L.ENEMIES.gravekeeper.hp,16,'19 gravekeeper HP16');
+  eq(L.ENEMIES.gravekeeper.move,3,'19 gravekeeper move3');
+  eq(L.ENEMIES.gravekeeper.speed,4,'19 gravekeeper speed4');
+  eq(L.ENEMIES.gravekeeper.dmg,3,'19 gravekeeper dmg3');
+  let s=freshBattle(10);
+  const gk=enemies(s).find(u=>u.kind==='gravekeeper');
+  const others=enemies(s).filter(u=>u!==gk);
+  const husk=others[0]; husk.kind='husk';husk.hp=1;
+  killOthers(s,[gk,husk]);
+  const w=hero(s,'warden'); w.x=4;w.y=2; gk.x=6;gk.y=2; husk.x=5;husk.y=2;
+  intentAttack(gk,w,{x:5,y:2},[{x:5,y:2}]); L.refreshIntentDamage(s);
+  eq(gk.intent.dmg,3,'19 gravekeeper intent dmg 3 before rage');
+  let r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:husk.uid});
+  const gkAfter=r.state.units.find(u=>u.uid===gk.uid);
+  eq(gkAfter.rageStacks,1,'19 gravekeeper rage +1 on adjacent death');
+  eq(gkAfter.intent.dmg,5,'19 gravekeeper intent dmg 3+2 rage after refresh');
+  // cap at 2
+  let s2=freshBattle(10);
+  const gk2=enemies(s2).find(u=>u.kind==='gravekeeper');
+  const h2=enemies(s2).find(u=>u!==gk2); h2.kind='husk';h2.hp=1;
+  killOthers(s2,[gk2,h2]);
+  const w2=hero(s2,'warden'); w2.x=4;w2.y=2;gk2.x=6;gk2.y=2;gk2.rageStacks=2;h2.x=5;h2.y=2;
+  r=L.applyAction(s2,{type:'attack',unitId:w2.uid,targetId:h2.uid});
+  eq(r.state.units.find(u=>u.uid===gk2.uid).rageStacks,2,'19 gravekeeper rage capped at 2');
+  // sanitize rage
+  const forged=JSON.parse(L.serialize(s2));
+  forged.units.forEach(u=>{u.rageStacks=9;});
+  const clean=L.deserialize(JSON.stringify(forged));
+  ok(clean.units.every(u=>u.kind==='gravekeeper'?u.rageStacks===2:u.rageStacks===0),
+    '19 rageStacks sanitized (gravekeeper only, cap 2)');
+  // bellLover
+  let s3=freshBattle(10);
+  const gk3=enemies(s3).find(u=>u.kind==='gravekeeper'); killOthers(s3,[gk3]);
+  gk3.x=6;gk3.y=3;
+  s3.units.filter(u=>u.side==='hero').forEach((h,i)=>{h.x=i*2;h.y=6;});
+  L.computeIntents(s3);
+  eq(gk3.intent.targetId,'bell','19 gravekeeper hunts the bell');
+  // rage gained mid enemy phase: forecast perEnemy beats stale chip
+  let s4=freshBattle(0);
+  const w4=hero(s4,'warden'); w4.x=1;w4.y=1;
+  hero(s4,'pyre').x=0;hero(s4,'pyre').y=6;hero(s4,'mender').x=1;hero(s4,'mender').y=6;
+  hero(s4,'skirmisher').x=2;hero(s4,'skirmisher').y=6;
+  const [sk,gk4]=enemies(s4); killOthers(s4,[sk,gk4]);
+  sk.kind='skitter';sk.speed=9;sk.hp=3;sk.x=4;sk.y=1;
+  sk.intent={type:'move',targetId:null,targetTile:{x:3,y:1},fromTile:{x:3,y:1},path:[{x:3,y:1}],dmg:0,dmgMod:0,push:0,pull:0,aoe:false,cancelled:false};
+  gk4.kind='gravekeeper';gk4.speed=4;gk4.dmg=3;gk4.x=2;gk4.y=1;gk4.rageStacks=0;
+  intentAttack(gk4,w4,{x:2,y:1}); L.refreshIntentDamage(s4);
+  eq(gk4.intent.dmg,3,'19 stale chip shows 3 before mid-phase rage');
+  s4.sigils=[{x:3,y:1,element:'BURN',ownerId:'pyre',seq:1}];
+  const f=L.forecast(s4);
+  eq(f.perEnemy.find(p=>p.enemyId===gk4.uid).dmg,5,'19 forecast perEnemy includes rage gained mid-phase');
+  eq(f.heroes.find(h=>h.unitId===w4.uid).net,5,'19 forecast net includes rage');
+  const hp0=w4.hp; s4=endRound(s4);
+  eq(hp0-hero(s4,'warden').hp,5,'19 actual rage damage equals forecast');
+}
+
+// ---------- 20. new maps, migration, grade ----------
+{
+  const ids=L.MAPS.map(m=>m.id);
+  eq(ids[3],'hookyard','20 Hookyard at index 3');
+  eq(ids[7],'unchained-hollow','20 Unchained Hollow at index 7');
+  eq(ids[10],'grave-choir','20 Grave Choir at index 10');
+  eq(ids[11],'bellkeeper','20 boss at index 11');
+  eq(L.MAPS[3].act,1,'20 Hookyard act 1');
+  eq(L.MAPS[7].act,2,'20 Unchained Hollow act 2');
+  eq(L.MAPS[10].act,3,'20 Grave Choir act 3');
+  eq(L.MAPS[3].objective.type,'rout','20 Hookyard rout');
+  eq(L.MAPS[7].objective.type,'survive','20 Unchained Hollow survive');
+  eq(L.MAPS[7].objective.rounds,5,'20 Unchained Hollow survive 5');
+  eq(L.MAPS[10].objective.type,'defend','20 Grave Choir defend');
+  eq(L.MAPS[10].objective.rounds,6,'20 Grave Choir defend 6');
+  eq(L.MAPS[10].bellHp,40,'20 Grave Choir bell HP 40');
+  const kinds=m=>L.MAPS[m].enemies.map(e=>e[0]).sort().join(',');
+  eq(kinds(3),'chainhook,chainhook,husk,skitter','20 Hookyard composition');
+  eq(kinds(7),'hexer,spitter,unchained,unchained','20 Unchained Hollow composition');
+  eq(kinds(10),'bulwark,gravekeeper,gravekeeper,mortar','20 Grave Choir composition');
+  eq(L.MAPS[3].reinforcements.length,0,'20 Hookyard no reinforcements');
+  eq(JSON.stringify(L.MAPS[7].reinforcements.map(r=>[r.round,r.kind])),
+     JSON.stringify([[3,'skitter'],[4,'chainhook']]),'20 Unchained Hollow reinforcements');
+  eq(JSON.stringify(L.MAPS[10].reinforcements.map(r=>[r.round,r.kind])),
+     JSON.stringify([[3,'husk'],[4,'lancer'],[5,'husk']]),'20 Grave Choir reinforcements');
+  for (const m of [3,7,10]) {
+    const s=freshBattle(m);
+    ok(enemies(s).every(u=>u.intent),`20 map ${m} enemies telegraph intents`);
+  }
+  // v1 -> v2 map index migration
+  const oldIds=['ember-yard','chapel-bell','gate-run','spitter-roost','ember-surge','twin-bells','lancer-causeway','bulwark-line','bellkeeper'];
+  oldIds.forEach((id,oldIdx)=>{
+    const back=L.deserialize(JSON.stringify({version:1,mapIndex:oldIdx,nextMapIndex:oldIdx,phase:'campaign'}));
+    eq(back.mapId,id,`20 v1 mapIndex ${oldIdx} migrates to ${id}`);
+    eq(back.nextMapIndex,back.mapIndex,`20 v1 nextMapIndex ${oldIdx} migrates with mapIndex`);
+  });
+  const v2=L.deserialize(JSON.stringify({version:2,mapIndex:3,nextMapIndex:7,phase:'campaign'}));
+  eq(v2.mapId,'hookyard','20 v2 mapIndex unchanged');
+  eq(v2.nextMapIndex,7,'20 v2 nextMapIndex unchanged');
+  eq(L.VERSION,2,'20 VERSION is 2');
+  // mid-battle v1 boss save resumes on the boss map with units intact
+  let boss=freshBattle(11);
+  const rawBoss=JSON.parse(L.serialize(boss));
+  rawBoss.version=1; rawBoss.mapIndex=8; rawBoss.nextMapIndex=8;
+  const backBoss=L.deserialize(JSON.stringify(rawBoss));
+  eq(backBoss.mapIndex,11,'20 v1 boss save migrates to index 11');
+  eq(backBoss.units.length,boss.units.length,'20 v1 boss save units intact');
+  // all 18 relics survive deserialize
+  const allRelics=L.deserialize(JSON.stringify({version:2,phase:'campaign',relics:Object.keys(L.RELICS)}));
+  eq(allRelics.relics.length,18,'20 deserialize keeps 18 relics');
+  // grade lines: S at 24000
+  const graded=(dealt,rounds)=>{
+    const s=L.createRun(1); s.phase='victory';
+    s.ledger={rounds,damageDealt:dealt,damageTaken:0,sigilsSprung:0,chains:0,kills:100,heals:0,mapsCleared:12,heroesDowned:0};
+    return L.computeGrade(s);
+  };
+  eq(graded(2000,0),'S','20 score 24000 grades S');
+  eq(graded(2000,1),'A','20 score 23990 grades A');
+}
+
+// ---------- 21. new skills ----------
+{ // toll
+  let s=freshBattle(0);
+  const w=hero(s,'warden'); w.x=2;w.y=3;
+  const [e1,e2,e3]=enemies(s); killOthers(s,[e1,e2,e3]);
+  e1.x=3;e1.y=3;e1.hp=30;e1.maxHp=30;
+  e2.x=2;e2.y=1;e2.hp=30;e2.maxHp=30;
+  e3.x=6;e3.y=3;e3.hp=30;e3.maxHp=30;
+  s.sigils=[{x:2,y:2,element:'FROST',ownerId:'warden',seq:1}];
+  ok(L.legalTargets(s,w.uid,'toll').length===1,'21 toll legal with enemy within 2');
+  const r=L.applyAction(s,{type:'skill',unitId:w.uid,skillId:'toll'});
+  ok(!r.events.some(ev=>ev.type==='invalid'),'21 toll usable');
+  const u1=r.state.units.find(u=>u.uid===e1.uid);
+  const u2=r.state.units.find(u=>u.uid===e2.uid);
+  const u3=r.state.units.find(u=>u.uid===e3.uid);
+  eq(u1.hp,28,'21 toll adjacent enemy takes 2');
+  eq(u1.x,3,'21 toll adjacent enemy stays put');
+  eq(u2.hp,25,'21 toll pulled enemy takes 2 + FROST sigil 3');
+  eq(u2.y,2,'21 toll pulls enemy 1 toward warden');
+  eq(u2.statuses.root,1,'21 toll pull into FROST roots');
+  eq(u3.hp,30,'21 toll does not reach distance 3+');
+  eq(hero(r.state,'warden').cooldowns.toll,4,'21 toll cooldown 4');
+  let s2=freshBattle(0);
+  enemies(s2).forEach(u=>{u.x=8;u.y=0;});
+  eq(L.legalTargets(s2,hero(s2,'warden').uid,'toll').length,0,'21 toll no legal target with nobody within 2');
+  const bad=L.applyAction(s2,{type:'skill',unitId:hero(s2,'warden').uid,skillId:'toll'});
+  ok(bad.events.some(ev=>ev.type==='invalid'),'21 empty toll invalid');
+  eq(hero(bad.state,'warden').cooldowns.toll,0,'21 empty toll spends no cooldown');
+}
+{ // backdraft
+  let s=freshBattle(0);
+  const py=hero(s,'pyre'); py.x=2;py.y=3;
+  hero(s,'warden').x=0;hero(s,'warden').y=6; // off high ground: chain stays 2
+  const [e1,e2,e3]=enemies(s); killOthers(s,[e1,e2,e3]);
+  e1.x=4;e1.y=3;e1.hp=30;e1.maxHp=30;           // next to detonated sigil 3,3
+  e2.kind='unchained';e2.x=3;e2.y=2;e2.hp=30;e2.maxHp=30; // next to origin, chain-proof
+  e3.x=4;e3.y=4;e3.hp=30;e3.maxHp=30;           // next to chained sigil 3,4 only
+  s.sigils=[{x:3,y:3,element:'BURN',ownerId:'pyre',seq:1},
+            {x:3,y:4,element:'FROST',ownerId:'warden',seq:2}];
+  const legal=L.legalTargets(s,py.uid,'backdraft');
+  eq(legal.length,2,'21 backdraft only lights sigil tiles');
+  ok(legal.every(t=>s.sigils.some(sg=>sg.x===t.x&&sg.y===t.y)),'21 backdraft legal tiles hold sigils');
+  const r=L.applyAction(s,{type:'skill',unitId:py.uid,skillId:'backdraft',x:3,y:3});
+  ok(!r.events.some(ev=>ev.type==='invalid'),'21 backdraft usable');
+  ok(r.events.some(ev=>ev.type==='detonate'),'21 backdraft detonate event');
+  ok(r.events.some(ev=>ev.type==='chain'),'21 backdraft triggers chain');
+  eq(r.state.units.find(u=>u.uid===e1.uid).hp,30-3,'21 backdraft direct 3');
+  eq(r.state.units.find(u=>u.uid===e2.uid).hp,30-3,'21 backdraft direct 3 hits unchained, chain does not');
+  eq(r.state.units.find(u=>u.uid===e3.uid).hp,30-2,'21 backdraft chain reaches further enemy');
+  eq(hero(r.state,'pyre').cooldowns.backdraft,3,'21 backdraft cooldown 3');
+  const bad=L.applyAction(s,{type:'skill',unitId:py.uid,skillId:'backdraft',x:2,y:2});
+  ok(bad.events.some(ev=>ev.type==='invalid'),'21 backdraft on empty tile invalid');
+  // bot uses backdraft
+  let s2=freshBattle(0);
+  const py2=hero(s2,'pyre'); py2.x=2;py2.y=3;py2.moved=true;
+  py2.cooldowns.emberArc=2;py2.cooldowns.kindling=2;
+  s2.units.filter(u=>u.side==='hero'&&u!==py2).forEach(h=>{h.moved=true;h.acted=true;h.x=0;});
+  const [b1,b2]=enemies(s2); killOthers(s2,[b1,b2]);
+  b1.x=4;b1.y=3;b1.hp=10;b1.maxHp=10;
+  b2.x=4;b2.y=4;b2.hp=10;b2.maxHp=10;
+  s2.sigils=[{x:3,y:3,element:'BURN',ownerId:'pyre',seq:1},
+             {x:3,y:4,element:'FROST',ownerId:'warden',seq:2}];
+  const bot=L.greedyBotTurn(s2);
+  ok(bot.events.some(ev=>ev.type==='skill'&&ev.skillId==='backdraft'),'21 bot uses backdraft');
+  // forecast after backdraft chain kill equals actual
+  let s3=freshBattle(0);
+  const py3=hero(s3,'pyre'); py3.x=2;py3.y=3;
+  const atk=enemies(s3)[0]; killOthers(s3,[atk]);
+  atk.x=4;atk.y=3;atk.hp=5;atk.maxHp=5;
+  intentAttack(atk,py3,{x:4,y:3});
+  s3.sigils=[{x:3,y:3,element:'BURN',ownerId:'pyre',seq:1},
+             {x:4,y:3,element:'FROST',ownerId:'warden',seq:2}];
+  let r3=L.applyAction(s3,{type:'skill',unitId:py3.uid,skillId:'backdraft',x:3,y:3});
+  s3=r3.state;
+  eq(s3.units.find(u=>u.uid===atk.uid).alive,false,'21 backdraft+chain kills attacker');
+  const f=L.forecast(s3).heroes.find(h=>h.unitId===py3.uid);
+  eq(f.incoming,0,'21 forecast after backdraft kill is 0');
+  const hp0=py3.hp; s3=endRound(s3);
+  eq(hero(s3,'pyre').hp,hp0,'21 actual after backdraft equals forecast');
+}
+{ // cleanse
+  let s=freshBattle(0);
+  const md=hero(s,'mender'),w=hero(s,'warden');
+  md.x=2;md.y=3;w.x=3;w.y=3;w.hp=10;w.statuses.burn=2;w.statuses.curse=1;
+  ok(L.legalTargets(s,md.uid,'cleanse').some(t=>t.targetId===w.uid),'21 cleanse legal on wounded/status ally');
+  const r=L.applyAction(s,{type:'skill',unitId:md.uid,skillId:'cleanse',targetId:w.uid});
+  eq(hero(r.state,'warden').hp,14,'21 cleanse heals 4');
+  eq(hero(r.state,'warden').statuses.burn,0,'21 cleanse clears burn');
+  eq(hero(r.state,'warden').statuses.curse,0,'21 cleanse clears curse');
+  eq(hero(r.state,'warden').block,2,'21 cleanse triage block on real heal');
+  eq(hero(r.state,'mender').cooldowns.cleanse,3,'21 cleanse cooldown 3');
+  let s2=freshBattle(0);
+  const md2=hero(s2,'mender'),w2=hero(s2,'warden');
+  eq(L.legalTargets(s2,md2.uid,'cleanse').length,0,'21 cleanse no target at full HP no status');
+  const bad=L.applyAction(s2,{type:'skill',unitId:md2.uid,skillId:'cleanse',targetId:w2.uid});
+  ok(bad.events.some(ev=>ev.type==='invalid'),'21 cleanse full HP no status invalid');
+  w2.statuses.burn=1;
+  ok(L.legalTargets(s2,md2.uid,'cleanse').some(t=>t.targetId===w2.uid),'21 cleanse legal on full HP burning ally');
+  const r2=L.applyAction(s2,{type:'skill',unitId:md2.uid,skillId:'cleanse',targetId:w2.uid});
+  eq(hero(r2.state,'warden').statuses.burn,0,'21 cleanse clears burn at full HP');
+  eq(hero(r2.state,'warden').block,0,'21 cleanse no triage block without healing');
+}
+{ // swapStep
+  let s=freshBattle(0);
+  const sk=hero(s,'skirmisher'),w=hero(s,'warden');
+  sk.x=2;sk.y=3;w.x=3;w.y=3;
+  ok(!L.legalTargets(s,sk.uid,'swapStep').some(t=>t.targetId===sk.uid),'21 swapStep excludes self');
+  const bad=L.applyAction(s,{type:'skill',unitId:sk.uid,skillId:'swapStep',targetId:sk.uid});
+  ok(bad.events.some(ev=>ev.type==='invalid'),'21 swapStep self invalid');
+  const r=L.applyAction(s,{type:'skill',unitId:sk.uid,skillId:'swapStep',targetId:w.uid});
+  ok(!r.events.some(ev=>ev.type==='invalid'),'21 swapStep usable');
+  eq(hero(r.state,'skirmisher').x,3,'21 swapStep skirmisher lands on ally tile');
+  eq(hero(r.state,'warden').x,2,'21 swapStep ally lands on skirmisher tile');
+  ok(r.state.sigils.some(sg=>sg.x===3&&sg.y===3&&sg.element==='SHOCK'),'21 swapStep paints SHOCK on landing');
+  ok(r.state.sigils.some(sg=>sg.x===2&&sg.y===3&&sg.element==='FROST'),'21 swapStep ally paints FROST on landing');
+  eq(hero(r.state,'skirmisher').cooldowns.swapStep,3,'21 swapStep cooldown 3');
+  eq(hero(r.state,'skirmisher').moved,false,'21 swapStep does not use the move');
+  // ember landing: damage, no sigil painted on ember
+  let s2=freshBattle(2); // gate run, ember at 2,4
+  const sk2=hero(s2,'skirmisher'),md2=hero(s2,'mender');
+  sk2.x=2;sk2.y=3;md2.x=2;md2.y=4;
+  const hp0=sk2.hp;
+  const r2=L.applyAction(s2,{type:'skill',unitId:sk2.uid,skillId:'swapStep',targetId:md2.uid});
+  eq(hero(r2.state,'skirmisher').hp,hp0-2,'21 swapStep landing on ember burns 2');
+  ok(!r2.state.sigils.some(sg=>sg.x===2&&sg.y===4),'21 swapStep paints no sigil on ember');
+  ok(r2.state.sigils.some(sg=>sg.x===2&&sg.y===3&&sg.element==='WARD'),'21 swapStep ally paints WARD');
+  // WARD landing triggers then is replaced; other sigils replaced silently
+  let s3=freshBattle(0);
+  const sk3=hero(s3,'skirmisher'),w3=hero(s3,'warden');
+  sk3.x=2;sk3.y=3;sk3.hp=10;w3.x=3;w3.y=3;
+  s3.sigils=[{x:3,y:3,element:'WARD',ownerId:'mender',seq:1},
+             {x:2,y:3,element:'BURN',ownerId:'pyre',seq:2}];
+  const r3=L.applyAction(s3,{type:'skill',unitId:sk3.uid,skillId:'swapStep',targetId:w3.uid});
+  eq(hero(r3.state,'skirmisher').hp,13,'21 swapStep WARD landing heals 3');
+  ok(r3.state.sigils.some(sg=>sg.x===3&&sg.y===3&&sg.element==='SHOCK'),'21 swapStep SHOCK replaces WARD after trigger');
+  ok(r3.state.sigils.some(sg=>sg.x===2&&sg.y===3&&sg.element==='FROST'),'21 swapStep FROST replaces BURN');
+  eq(hero(r3.state,'warden').hp,w3.maxHp,'21 swapStep BURN landing deals no damage to hero');
+}
+
+// ---------- 22. bug regressions a-f ----------
+{ // (a) pushed enemy stale path: roundtrip forecast/result identical
+  let s=freshBattle(0);
+  const w=hero(s,'warden'); w.x=3;w.y=6;
+  hero(s,'pyre').x=0;hero(s,'pyre').y=0;hero(s,'mender').x=0;hero(s,'mender').y=3;
+  hero(s,'skirmisher').x=1;hero(s,'skirmisher').y=0;
+  const e=enemies(s)[0]; killOthers(s,[e]);
+  e.x=5;e.y=4; // pushed sideways after telegraphing path via 5,6 -> 4,6
+  e.intent={type:'attack',targetId:w.uid,targetTile:{x:3,y:6},fromTile:{x:4,y:6},
+    path:[{x:5,y:6},{x:4,y:6}],dmg:4,dmgMod:0,push:0,pull:0,aoe:false,cancelled:false};
+  const fBefore=L.forecast(s);
+  eq(fBefore.heroes.find(h=>h.unitId===w.uid).net,4,'22a stale-path enemy re-paths and hits (forecast)');
+  const back=L.deserialize(L.serialize(s));
+  eq(JSON.stringify(back.units.find(u=>u.uid===e.uid).intent.path),
+     JSON.stringify([{x:5,y:6},{x:4,y:6}]),'22a sanitize keeps walkable stale path');
+  const fAfter=L.forecast(back);
+  eq(JSON.stringify(fAfter.heroes),JSON.stringify(fBefore.heroes),'22a forecast identical after roundtrip');
+  eq(JSON.stringify(fAfter.perEnemy),JSON.stringify(fBefore.perEnemy),'22a perEnemy identical after roundtrip');
+  const a=endRound(s),b=endRound(back);
+  eq(hero(a,'warden').hp,hero(b,'warden').hp,'22a actual result identical after roundtrip');
+  eq(a.units.find(u=>u.uid===e.uid).x,b.units.find(u=>u.uid===e.uid).x,'22a enemy end position identical');
+  eq(hero(a,'warden').hp,w.hp-4,'22a enemy actually lands the re-pathed hit');
+}
+{ // (b) kindling legalTargets matches applyAction
+  let s=freshBattle(0);
+  const py=hero(s,'pyre');
+  for (const t of L.legalTargets(s,py.uid,'kindling')) {
+    const r=L.applyAction(s,{type:'skill',unitId:py.uid,skillId:'kindling',x:t.x,y:t.y});
+    ok(!r.events.some(ev=>ev.type==='invalid'),`22b kindling legal tile ${t.x},${t.y} applies`);
+  }
+  let s2=freshBattle(0);
+  const py2=hero(s2,'pyre'); py2.x=0;py2.y=0;
+  s2.terrain=['.CC......','CCC......',...s2.terrain.slice(2)];
+  ok(!L.legalTargets(s2,py2.uid,'kindling').some(t=>t.x===1&&t.y===0),
+    '22b kindling excludes tile with no paintable cross');
+  const bad=L.applyAction(s2,{type:'skill',unitId:py2.uid,skillId:'kindling',x:1,y:0});
+  ok(bad.events.some(ev=>ev.type==='invalid'),'22b kindling unpaintable tile invalid in applyAction too');
+}
+{ // (c) forecast net reflects in-phase healing
+  let s=freshBattle(2); // ember at 2,4
+  s.relics=['cinderBoots'];
+  enemies(s).forEach(u=>{u.alive=false;u.hp=0;});
+  const py=hero(s,'pyre'); py.x=2;py.y=4;py.hp=10;
+  const f=L.forecast(s).heroes.find(h=>h.unitId===py.uid);
+  eq(f.incoming,0,'22c cinder forecast incoming 0');
+  eq(f.net,-1,'22c cinder forecast net -1 (heals)');
+  eq(f.healed,1,'22c cinder forecast healed 1');
+  eq(f.hpAfter,11,'22c cinder forecast hpAfter');
+  s=endRound(s);
+  eq(hero(s,'pyre').hp,11,'22c cinder actual equals forecast');
+  let s2=freshBattle(0); s2.relics=['secondWind'];
+  const w=hero(s2,'warden'); w.x=2;w.y=3;w.hp=5;
+  const e=enemies(s2)[0]; killOthers(s2,[e]);
+  e.kind='brute';e.dmg=7;e.push=1;e.x=3;e.y=3;
+  intentAttack(e,w,{x:3,y:3});
+  const f2=L.forecast(s2).heroes.find(h=>h.unitId===w.uid);
+  eq(f2.incoming,7,'22c secondWind forecast incoming 7');
+  eq(f2.net,-1,'22c secondWind forecast net 5 -> 6');
+  eq(f2.lethal,false,'22c secondWind forecast not lethal');
+  s2=endRound(s2);
+  eq(hero(s2,'warden').hp,6,'22c secondWind actual revives at 6');
+}
+{ // (d) all heroes ember-die: bell forecast must not invent damage
+  let s=freshBattle(10);
+  const gk=enemies(s).find(u=>u.kind==='gravekeeper'); killOthers(s,[gk]);
+  gk.x=6;gk.y=3;
+  s.units.filter(u=>u.side==='hero').forEach((h,i)=>{
+    h.x=i;h.y=0;h.hp=1;
+    s.terrain[0]=s.terrain[0].substring(0,i)+'E'+s.terrain[0].substring(i+1);
+  });
+  gk.intent={type:'attack',targetId:'bell',targetTile:{x:4,y:3},fromTile:{x:6,y:3},
+    path:[{x:5,y:3}],dmg:3,dmgMod:0,push:0,pull:0,aoe:false,cancelled:false};
+  const f=L.forecast(s);
+  eq(f.bell.incoming,0,'22d bell forecast 0 when party ember-dies first');
+  ok(f.heroes.every(h=>h.lethal),'22d forecast heroes lethal on ember');
+  const bell0=s.bellHp; s=endRound(s);
+  eq(s.phase,'defeat','22d actual defeat by ember');
+  eq(s.bellHp,bell0,'22d actual bell untouched');
+}
+{ // (e) forged enemy block cleared; forecast = actual
+  let s=freshBattle(0);
+  const forged=JSON.parse(L.serialize(s));
+  forged.units.forEach(u=>{u.block=30;});
+  const clean=L.deserialize(JSON.stringify(forged));
+  ok(clean.units.filter(u=>u.side==='enemy').every(u=>u.block===0),'22e enemy block cleared on deserialize');
+  ok(clean.units.filter(u=>u.side==='hero').every(u=>u.block===30),'22e hero block preserved');
+  let s2=freshBattle(0);
+  const w=hero(s2,'warden'); w.x=1;w.y=1;
+  const e=enemies(s2)[0]; killOthers(s2,[e]);
+  e.x=4;e.y=1;e.hp=3;e.block=30;
+  e.intent={type:'move',targetId:null,targetTile:{x:3,y:1},fromTile:{x:3,y:1},path:[{x:3,y:1}],dmg:0,dmgMod:0,push:0,pull:0,aoe:false,cancelled:false};
+  s2.sigils=[{x:3,y:1,element:'BURN',ownerId:'pyre',seq:1}];
+  eq(L.forecast(s2).heroes.find(h=>h.unitId===w.uid).incoming,0,
+    '22e forecast: enemy block does not save it from sigil');
+  const hp0=w.hp; s2=endRound(s2);
+  eq(s2.units.find(u=>u.uid===e.uid).alive,false,'22e actual: sigil kills through forged block');
+  eq(hero(s2,'warden').hp,hp0,'22e actual equals forecast');
+}
+{ // (f) perEnemy contribution vs stale intent chip
+  let s=freshBattle(0);
+  const w=hero(s,'warden'); w.x=3;w.y=3;
+  hero(s,'pyre').x=0;hero(s,'pyre').y=0;hero(s,'mender').x=0;hero(s,'mender').y=6;
+  hero(s,'skirmisher').x=1;hero(s,'skirmisher').y=6;
+  const e=enemies(s)[0]; killOthers(s,[e]);
+  e.x=8;e.y=3; // pushed far: cannot reach fromTile 4,3 in one move
+  e.intent={type:'attack',targetId:w.uid,targetTile:{x:3,y:3},fromTile:{x:4,y:3},
+    path:[{x:7,y:3},{x:6,y:3},{x:5,y:3}],dmg:0,dmgMod:0,push:0,pull:0,aoe:false,cancelled:false};
+  L.refreshIntentDamage(s);
+  eq(e.intent.dmg,4,'22f static chip still previews 4 from fromTile');
+  const f=L.forecast(s);
+  eq(f.perEnemy.find(p=>p.enemyId===e.uid).dmg,0,'22f perEnemy actual contribution 0 (re-path whiff)');
+  eq(f.heroes.find(h=>h.unitId===w.uid).incoming,0,'22f forecast incoming 0');
+  const unattributed=f.heroes.reduce((sum,h)=>sum+h.from.filter(x=>!x.enemyId).reduce((a,x)=>a+x.dmg,0),0);
+  eq(f.perEnemy.reduce((sum,p)=>sum+p.dmg,0)+unattributed,f.totalIncoming,
+    '22f perEnemy dmg + unattributed = totalIncoming');
+  const hp0=w.hp; s=endRound(s);
+  eq(hero(s,'warden').hp,hp0,'22f actual whiff equals perEnemy');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

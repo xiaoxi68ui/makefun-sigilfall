@@ -8,7 +8,9 @@
      {type:'move',   unitId, x, y}
      {type:'attack', unitId, targetId}                  basic attack / heal
      {type:'skill',  unitId, skillId, targetId?, x?, y?}
-         dashStrike also takes x,y (destination) + optional targetId
+         dashStrike also takes x,y (destination) + optional targetId;
+         backdraft takes x,y of a sigil tile; cleanse/swapStep take
+         targetId of an ally (swapStep never the Skirmisher herself)
      {type:'wait',   unitId}
      {type:'endTurn'}                                   = endPlayerPhase
      {type:'reward', choiceIndex} or {type:'reward', choiceId}
@@ -22,7 +24,7 @@
 (function () {
   'use strict';
 
-  var GRID_W = 9, GRID_H = 7, VERSION = 1;
+  var GRID_W = 9, GRID_H = 7, VERSION = 2;
 
   // ---------------------------------------------------------------- data
   var HEROES = {
@@ -30,7 +32,7 @@
       kind: 'warden', name: 'Warden', title: 'Bell Warden', hp: 26, move: 3,
       speed: 4, element: 'FROST', color: '#f2b33d',
       basic: { name: 'Mace', range: 1, dmg: 5, push: 1 },
-      skills: ['shieldWall', 'bellSlam'],
+      skills: ['shieldWall', 'bellSlam', 'toll'],
       passive: { name: 'Bulwark', desc: 'Adjacent allies take 1 less damage.' },
       sigilDesc: 'FROST sigil: 3 damage and root (move 0 next activation).'
     },
@@ -38,7 +40,7 @@
       kind: 'pyre', name: 'Pyre', title: 'Ember Pyre', hp: 18, move: 3,
       speed: 6, element: 'BURN', color: '#ff6b35',
       basic: { name: 'Cinder Bolt', range: 3, dmg: 4, push: 0 },
-      skills: ['emberArc', 'kindling'],
+      skills: ['emberArc', 'kindling', 'backdraft'],
       passive: { name: 'Cinder', desc: 'Her BURN sigils deal 1 extra damage.' },
       sigilDesc: 'BURN sigil: 4 damage and burn 2 at next round start.'
     },
@@ -46,7 +48,7 @@
       kind: 'mender', name: 'Mender', title: 'Ward Mender', hp: 20, move: 4,
       speed: 5, element: 'WARD', color: '#3ddc97',
       basic: { name: 'Ward Bolt', range: 2, dmg: 3, push: 0, heal: 5 },
-      skills: ['mend', 'aegisBloom'],
+      skills: ['mend', 'aegisBloom', 'cleanse'],
       passive: { name: 'Triage',
         desc: 'Healing a wounded ally also grants 2 block.' },
       sigilDesc: 'WARD sigil: enemy takes 2 and is pushed; ally heals 3.'
@@ -55,7 +57,7 @@
       kind: 'skirmisher', name: 'Skirmisher', title: 'Storm Skirmisher',
       hp: 20, move: 5, speed: 8, element: 'SHOCK', color: '#4cc9f0',
       basic: { name: 'Twin Knives', range: 1, dmg: 4, push: 0, flank: 3 },
-      skills: ['dashStrike', 'fanOfKnives'],
+      skills: ['dashStrike', 'fanOfKnives', 'swapStep'],
       passive: { name: 'Swift', desc: '+1 move after a kill.' },
       sigilDesc: 'SHOCK sigil: 3 damage and stun (telegraphed attack lost).'
     }
@@ -83,7 +85,26 @@
       desc: 'Move up to 3 (counts as your move), then strike an adjacent enemy for 5.' },
     fanOfKnives: { id: 'fanOfKnives', hero: 'skirmisher', name: 'Fan of Knives',
       cd: 3, range: 1, target: 'self', dmg: 3,
-      desc: 'All adjacent enemies take 3.' }
+      desc: 'All adjacent enemies take 3.' },
+    toll: { id: 'toll', hero: 'warden', name: 'Toll', cd: 4,
+      range: 2, target: 'self', dmg: 2, pull: 1,
+      desc: 'Enemies within 2 take 2 and are pulled 1 toward the Warden. ' +
+        'Enemies already adjacent stay put (no crash).' },
+    backdraft: { id: 'backdraft', hero: 'pyre', name: 'Backdraft', cd: 3,
+      range: 3, target: 'tile', dmg: 3,
+      desc: 'Detonate a sigil within 3: enemies on or next to it take 3, ' +
+        'then adjacent sigils chain. The sigil element effect does not apply.' },
+    cleanse: { id: 'cleanse', hero: 'mender', name: 'Cleanse', cd: 3,
+      range: 3, target: 'ally', heal: 4,
+      desc: 'Heal an ally for 4 and clear burn and curse. ' +
+        'Only wounded or burning/cursed allies can be targeted.' },
+    swapStep: { id: 'swapStep', hero: 'skirmisher', name: 'Swap Step',
+      cd: 3, range: 3, target: 'ally',
+      desc: 'Swap places with an ally within 3 (line of sight, not yourself). ' +
+        'Each hero triggers a WARD sigil on the landing tile, takes ember ' +
+        'damage if landing on ember (once per round), then paints their own ' +
+        'sigil there (never on ember; other sigils are replaced). ' +
+        'Uses neither hero move.' }
   };
 
   var ENEMIES = {
@@ -107,6 +128,18 @@
     mortar:   { kind: 'mortar', name: 'Mortar', hp: 12, move: 2, speed: 3,
       range: 4, minRange: 2, dmg: 4, push: 0, aoe: true,
       desc: 'Telegraphs a tile; blast hits it and neighbors.' },
+    chainhook: { kind: 'chainhook', name: 'Chainhook', hp: 13, move: 3,
+      speed: 5, range: 3, dmg: 2, push: 0, pull: 1,
+      desc: 'Ranged hook: on a hit, pulls the target 1 toward it. ' +
+        'Iron Boots prevents the pull.' },
+    unchained: { kind: 'unchained', name: 'Unchained', hp: 12, move: 4,
+      speed: 7, range: 1, dmg: 4, push: 0, chainProof: true,
+      desc: 'Chain-proof: sigil chain damage cannot hurt it, but ' +
+        'stepping directly on a sigil still triggers that sigil.' },
+    gravekeeper: { kind: 'gravekeeper', name: 'Gravekeeper', hp: 16,
+      move: 3, speed: 4, range: 1, dmg: 3, push: 0, rage: true,
+      desc: 'When an adjacent enemy dies, gains +2 damage per rage ' +
+        'stack (max 2 stacks). Hunts the bell on defend maps.' },
     bellkeeper: { kind: 'bellkeeper', name: 'The Bellkeeper', hp: 60, move: 2,
       speed: 4, range: 2, dmg: 8, push: 1, boss: true,
       desc: 'At 66% and 33% HP: summons, tolls the bell, paints ember.' }
@@ -136,7 +169,22 @@
     sigilInk: { id: 'sigilInk', name: 'Sigil Ink',
       desc: 'Sigil cap 16; using a skill also paints your tile.' },
     warDrum: { id: 'warDrum', name: 'War Drum',
-      desc: 'The first enemy hit by a hero attack each round takes +2.' }
+      desc: 'The first enemy hit by a hero attack each round takes +2.' },
+    shatterplate: { id: 'shatterplate', name: 'Shatterplate',
+      desc: 'Push crashes deal 3 damage instead of 1.' },
+    longFuse: { id: 'longFuse', name: 'Long Fuse',
+      desc: 'Sigil chains also spread diagonally (all 8 directions).' },
+    bloodLedger: { id: 'bloodLedger', name: 'Blood Ledger',
+      desc: 'The first time each round a hero loses HP (damage past ' +
+        'block), that hero gains 3 block.' },
+    graveTithe: { id: 'graveTithe', name: 'Grave Tithe',
+      desc: 'When a hero kills an enemy (including by sigil or chain), ' +
+        'that hero gains 2 block.' },
+    metronome: { id: 'metronome', name: 'Metronome',
+      desc: 'A chain of 2 or more sigils reduces every hero skill ' +
+        'cooldown by 1.' },
+    vigilCandle: { id: 'vigilCandle', name: 'Vigil Candle',
+      desc: 'Wait grants 3 block.' }
   };
 
   // Terrain: . floor  # wall  C cover  E ember  H high  B bell  G gate  S spawn
@@ -191,6 +239,22 @@
       heroSpawns: [[1, 3], [0, 2], [0, 4], [1, 5]],
       enemies: [['skitter', 7, 1], ['lancer', 7, 5], ['husk', 7, 3],
         ['spitter', 8, 0]],
+      reinforcements: [] },
+    { id: 'hookyard', name: 'The Hookyard', act: 1,
+      objective: { type: 'rout', rounds: 0,
+        desc: 'Rout: defeat every enemy. Chainhooks pull heroes 1 on a hit. Enemies enrage after round 12 (+1 damage per round).' },
+      terrain: [
+        '.........',
+        '..C...C..',
+        '..E.C.E..',
+        '.EECCCEE.',
+        '..E.C.E..',
+        '..C...C..',
+        '.........'
+      ],
+      heroSpawns: [[0, 3], [0, 1], [0, 5], [1, 5]],
+      enemies: [['chainhook', 7, 1], ['chainhook', 7, 5], ['husk', 8, 3],
+        ['skitter', 8, 1]],
       reinforcements: [] },
     { id: 'spitter-roost', name: 'Spitter Roost', act: 2,
       objective: { type: 'rout', rounds: 0,
@@ -247,6 +311,23 @@
         { round: 3, kind: 'husk', x: 4, y: 0 },
         { round: 4, kind: 'husk', x: 4, y: 6 },
         { round: 5, kind: 'lancer', x: 4, y: 6 }] },
+    { id: 'unchained-hollow', name: 'Unchained Hollow', act: 2,
+      objective: { type: 'survive', rounds: 5,
+        desc: 'Survive 5 rounds. The hollow floor burns - keep moving. Unchained ignore sigil chain damage. Enemies enrage from round 3 (+1 damage per round).' },
+      terrain: [
+        '....S....',
+        '.E..H..E.',
+        '..CEEEH..',
+        '.HEEEEHH.',
+        '..CEEEH..',
+        '.E..H..E.',
+        '....S....'
+      ],
+      heroSpawns: [[3, 2], [3, 3], [3, 4], [5, 3]],
+      enemies: [['unchained', 6, 2], ['unchained', 6, 4], ['hexer', 7, 3],
+        ['spitter', 8, 1]],
+      reinforcements: [{ round: 3, kind: 'skitter', x: 4, y: 0 },
+        { round: 4, kind: 'chainhook', x: 4, y: 6 }] },
     { id: 'lancer-causeway', name: 'Lancer Causeway', act: 3,
       objective: { type: 'gate', rounds: 0,
         desc: 'Reach the gate with any hero. Enemies enrage after round 12 (+1 damage per round).' },
@@ -279,6 +360,25 @@
       enemies: [['bulwark', 6, 3], ['hexer', 7, 2], ['mortar', 8, 4],
         ['brute', 7, 4], ['skitter', 6, 1]],
       reinforcements: [{ round: 3, kind: 'skitter', x: 4, y: 0 }] },
+    { id: 'grave-choir', name: 'The Grave Choir', act: 3,
+      objective: { type: 'defend', rounds: 6,
+        desc: 'Defend the bell for 6 rounds. Gravekeepers gain +2 damage when an adjacent enemy dies (max 2 stacks). Enemies enrage from round 3 (+1 damage per round).' },
+      terrain: [
+        '....S....',
+        '.H..C..H.',
+        '..C...C..',
+        '.E..B..E.',
+        '..C...C..',
+        '.H..C..H.',
+        '....S....'
+      ],
+      bellHp: 40,
+      heroSpawns: [[3, 2], [2, 3], [2, 5], [5, 3]],
+      enemies: [['gravekeeper', 8, 2], ['gravekeeper', 8, 4],
+        ['bulwark', 6, 3], ['mortar', 8, 0]],
+      reinforcements: [{ round: 3, kind: 'husk', x: 4, y: 0 },
+        { round: 4, kind: 'lancer', x: 4, y: 6 },
+        { round: 5, kind: 'husk', x: 4, y: 0 }] },
     { id: 'bellkeeper', name: 'The Bellkeeper', act: 3,
       objective: { type: 'boss', rounds: 0,
         desc: 'Defeat the Bellkeeper and rout the rest. Enemies enrage after round 12 (+1 damage per round).' },
@@ -437,7 +537,8 @@
       }),
       ledger: freshLedger(), rewardChoices: null, pendingSpawns: [],
       enemyQueue: [], turnOrder: [], secondWindUsed: false,
-      warDrumRound: -1, enemySeq: 0, grade: null, score: 0
+      warDrumRound: -1, bloodLedgerRound: -1, enemySeq: 0,
+      grade: null, score: 0
     };
   }
   function makeUnit(state, kind, side, x, y) {
@@ -460,6 +561,7 @@
       dmg: (side === 'hero' ? def.basic.dmg : def.dmg) +
         (party ? (party.dmgBonus || 0) : 0),
       push: side === 'hero' ? def.basic.push : (def.push || 0),
+      pull: side === 'hero' ? 0 : (def.pull || 0), rageStacks: 0,
       block: 0, alive: hp > 0, moved: false, acted: false, bonusMove: 0,
       movedTiles: 0, emberRound: -1,
       cooldowns: side === 'hero' ? def.skills.reduce(function (o, k) {
@@ -495,7 +597,8 @@
     state.bellMaxHp = map.bellHp || 0; state.bellHp = state.bellMaxHp;
     state.round = 1; state.phase = 'player'; state.sigils = [];
     state.pendingSpawns = []; state.enemyQueue = []; state.rewardChoices = null;
-    state.secondWindUsed = false; state.warDrumRound = -1; state.enemySeq = 0;
+    state.secondWindUsed = false; state.warDrumRound = -1;
+    state.bloodLedgerRound = -1; state.enemySeq = 0;
     state.units = [];
     HERO_ORDER.forEach(function (k, i) {
       state.units.push(makeUnit(state, k, 'hero',
@@ -574,7 +677,11 @@
   // the hit lands; intent.dmg is only the telegraphed preview of that
   // same computation (see exactEnemyDamage), never fed back as base.
   function enemyBaseDamage(state, e, intent) {
-    return e.dmg + enrageBonus(state) +
+    // Gravekeeper rage is part of base damage, so the telegraph,
+    // the forecast simulation and the landed hit all read the same
+    // number through exactEnemyDamage / exactBellDamage.
+    var rage = e.kind === 'gravekeeper' ? 2 * (e.rageStacks || 0) : 0;
+    return e.dmg + enrageBonus(state) + rage +
       ((intent && intent.dmgMod) || 0);
   }
   // Exact damage e would deal to target (a hero unit) attacking from
@@ -614,7 +721,20 @@
       x: target.x, y: target.y });
     if (target.kind === 'bellkeeper' && target.alive && target.hp > 0)
       bossPhaseCheck(state, target, events);
-    if (target.hp > 0) { syncParty(state); return false; }
+    if (target.hp > 0) {
+      // Blood Ledger: first HP loss past block each round grants 3
+      // block, which then absorbs later hits in the same phase.
+      // Fully absorbed hits (hpDmg 0) do not consume it, and a hit
+      // that downs the hero (or triggers Second Wind) grants none.
+      if (target.side === 'hero' && hpDmg > 0 &&
+          hasRelic(state, 'bloodLedger') &&
+          state.bloodLedgerRound !== state.round) {
+        state.bloodLedgerRound = state.round;
+        events.push({ type: 'bloodLedger', unitId: target.uid });
+        gainBlock(state, target, 3, events, target.uid);
+      }
+      syncParty(state); return false;
+    }
     target.hp = 0;
     if (target.side === 'hero' && hasRelic(state, 'secondWind') &&
         !state.secondWindUsed) {
@@ -628,6 +748,24 @@
       sourceId: opts.sourceId || null });
     if (target.side === 'enemy') {
       state.ledger.kills += 1;
+      // Gravekeepers rage when an adjacent enemy dies (+2 damage
+      // per stack, max 2), whatever killed it.
+      living(state, 'enemy').forEach(function (e) {
+        if (e.kind === 'gravekeeper' && manhattan(e, target) === 1 &&
+            (e.rageStacks || 0) < 2) {
+          e.rageStacks = (e.rageStacks || 0) + 1;
+          events.push({ type: 'rage', unitId: e.uid,
+            rageStacks: e.rageStacks });
+        }
+      });
+      // Grave Tithe: a hero kill (basic, skill, sigil, chain,
+      // crash - any damage whose sourceId is that hero) grants
+      // the killer 2 block, even mid enemy phase.
+      if (attacker && attacker.side === 'hero' && attacker.alive &&
+          hasRelic(state, 'graveTithe')) {
+        events.push({ type: 'graveTithe', unitId: attacker.uid });
+        gainBlock(state, attacker, 2, events, attacker.uid);
+      }
       if (attacker && attacker.kind === 'skirmisher' && attacker.alive) {
         attacker.bonusMove += 1;
         if (attacker.moved) attacker.moved = false; // Swift: may move again
@@ -709,7 +847,8 @@
       if (!passable(state, nx, ny, unit.uid)) {
         events.push({ type: 'crash', unitId: unit.uid, x: unit.x, y: unit.y,
           intoX: nx, intoY: ny });
-        dealDamage(state, unit, 1, events,
+        dealDamage(state, unit,
+          hasRelic(state, 'shatterplate') ? 3 : 1, events,
           { sourceId: sourceId, kind: 'crash', raw: true });
         break;
       }
@@ -720,6 +859,18 @@
       onEnterTile(state, unit, events, { dx: dx, dy: dy }, true);
     }
     checkObjective(state, events);
+  }
+  // Pull unit 1 tile toward source (dominant axis, ties favor x,
+  // mirroring push). A unit already adjacent to the source stays
+  // put - it is never crashed into the source tile. Iron Boots
+  // immunity, crash damage and sigil/ember entry all come from
+  // pushUnit, so a pull into a sigil triggers it exactly like a push.
+  function pullUnit(state, unit, source, events, sourceId) {
+    if (!unit.alive || !source || manhattan(unit, source) <= 1) return;
+    var dx = Math.sign(source.x - unit.x), dy = Math.sign(source.y - unit.y);
+    if (Math.abs(source.x - unit.x) >= Math.abs(source.y - unit.y)) dy = 0;
+    else dx = 0;
+    pushUnit(state, unit, dx, dy, 1, events, sourceId);
   }
   // Ember bites at most once per round per unit, however the unit got
   // there (moved, pushed, spawned, or camping through the phase end).
@@ -820,15 +971,21 @@
     chainFrom(state, sigil, events);
     checkObjective(state, events);
   }
+  var DIRS8 = [[1, 0], [-1, 0], [0, 1], [0, -1],
+    [1, 1], [1, -1], [-1, 1], [-1, -1]];
   // Adjacent sigils chain: each deals 2 to enemies adjacent to it, and the
-  // chain can spread further; a visited set prevents loops.
+  // chain can spread further; a visited set prevents loops. Long Fuse
+  // widens the spread to all 8 directions. Chain-proof enemies
+  // (Unchained) take no chain damage, though stepping directly on a
+  // sigil still triggers it via triggerSigil.
   function chainFrom(state, origin, events) {
+    var dirs = hasRelic(state, 'longFuse') ? DIRS8 : DIRS;
     var visited = {};
     visited[origin.x + ',' + origin.y] = true;
     var queue = [origin], chained = 0;
     while (queue.length) {
       var cur = queue.shift();
-      DIRS.forEach(function (d) {
+      dirs.forEach(function (d) {
         var x = cur.x + d[0], y = cur.y + d[1], key = x + ',' + y;
         if (visited[key]) return;
         var sigil = sigilAt(state, x, y);
@@ -842,14 +999,29 @@
         events.push({ type: 'chain', element: sigil.element, x: x, y: y,
           fromX: cur.x, fromY: cur.y, dmg: dmg, ownerId: sigil.ownerId });
         living(state, 'enemy').forEach(function (e) {
-          if (Math.abs(e.x - x) + Math.abs(e.y - y) <= 1)
-            dealDamage(state, e, dmg, events,
-              { sourceId: sigil.ownerId, kind: 'chain' });
+          if (Math.abs(e.x - x) + Math.abs(e.y - y) > 1) return;
+          var edef = hasOwn(ENEMIES, e.kind) ? ENEMIES[e.kind] : {};
+          if (edef.chainProof) {
+            events.push({ type: 'chainProof', unitId: e.uid, x: x, y: y });
+            return;
+          }
+          dealDamage(state, e, dmg, events,
+            { sourceId: sigil.ownerId, kind: 'chain' });
         });
         queue.push(sigil);
       });
     }
     if (chained > 0) state.ledger.chains += chained;
+    // Metronome: a chain of 2+ sigils ticks every hero cooldown down.
+    if (chained >= 2 && hasRelic(state, 'metronome')) {
+      living(state, 'hero').forEach(function (h) {
+        Object.keys(h.cooldowns).forEach(function (k) {
+          if (h.cooldowns[k] > 0) h.cooldowns[k] -= 1;
+        });
+      });
+      events.push({ type: 'metronome', chained: chained });
+    }
+    return chained;
   }
 
   // --------------------------------------------------- objective & reward
@@ -882,8 +1054,13 @@
       L.rounds * 10 - L.heroesDowned * 150;
     if (state.phase === 'victory') score += 2000;
     state.score = score;
-    state.grade = score >= 16000 ? 'S' : score >= 12500 ? 'A' :
-      score >= 9000 ? 'B' : score >= 6000 ? 'C' : score >= 3500 ? 'D' : 'E';
+    // Grade lines recalibrated for the 12-map campaign from greedy
+    // bot playthroughs: heal-only rewards score 23367, relic-picking
+    // bot runs score 22872-27766, so S at 24000 sits above the
+    // baseline bot but inside the observed range.
+    state.grade = score >= 24000 ? 'S' : score >= 20500 ? 'A' :
+      score >= 16000 ? 'B' : score >= 11500 ? 'C' :
+      score >= 7000 ? 'D' : 'E';
     return state.grade;
   }
   function checkObjective(state, events) {
@@ -1001,7 +1178,8 @@
       return { id: h.uid, x: h.x, y: h.y, hp: h.hp, block: h.block, unit: h };
     });
     var bellLover = defend && bell &&
-      ['husk', 'brute', 'bulwark', 'skitter'].indexOf(e.kind) >= 0;
+      ['husk', 'brute', 'bulwark', 'skitter', 'gravekeeper']
+        .indexOf(e.kind) >= 0;
     if (bellLover)
       targets.push({ id: 'bell', x: bell.x, y: bell.y,
         hp: state.bellHp, block: 0, unit: null });
@@ -1036,6 +1214,7 @@
         fromTile: { x: best.tile.x, y: best.tile.y },
         path: stunned ? [] : clone(best.tile.path),
         dmg: stunned ? 0 : best.dmg, dmgMod: 0, push: e.push || 0,
+        pull: def.pull || 0,
         aoe: !!def.aoe, cancelled: stunned };
     } else {
       // Move toward nearest hero (or bell on defend maps).
@@ -1061,7 +1240,7 @@
         fromTile: stunned ? { x: e.x, y: e.y } :
           { x: bestTile.x, y: bestTile.y },
         path: stunned ? [] : clone(bestTile.path), dmg: 0, dmgMod: 0,
-        push: 0, aoe: false, cancelled: stunned };
+        push: 0, pull: 0, aoe: false, cancelled: stunned };
     }
     return e.intent;
   }
@@ -1112,29 +1291,45 @@
   }
   // Forecast is exact by construction: it simulates the coming enemy
   // phase on a clone (end-of-phase ember, movement and re-pathing,
-  // sigils, pushes, hexer block strip, cover, Warden adjacency, high
-  // ground, curse, enrage, deaths) and totals the damage events.
-  // incoming = gross damage aimed at the hero; net = HP damage after
-  // block (including hexer strip sequencing); lethal = the hero
+  // sigils, pushes and pulls, hexer block strip, cover, Warden
+  // adjacency, high ground, curse, enrage, gravekeeper rage, deaths,
+  // Blood Ledger / Grave Tithe block, in-phase healing) and totals
+  // the damage events. incoming = gross damage aimed at the hero;
+  // net = actual HP change across the phase (initial HP - final HP,
+  // so WARD / Cinder Boots / Second Wind healing counts and net may
+  // be negative); healed = heal-event total; lethal = the hero
   // actually falls in the simulation (Second Wind counts as living).
+  // perEnemy gives each living enemy's actual simulated contribution
+  // ({enemyId, kind, dmg, net, bellDmg, total, targets}) - intent
+  // chips should read perEnemy dmg/bellDmg, not intent.dmg, which is
+  // only a static preview that cannot see re-pathing, sigil deaths
+  // or rage gained mid-phase. Damage with no enemy source (ember,
+  // burn) appears in heroes[].from with enemyId null and is not in
+  // any perEnemy row, so perEnemy dmg sums to totalIncoming minus
+  // that unattributed damage.
   function forecast(state) {
-    var per = {};
+    var per = {}, perEnemy = {}, enemyOrder = [];
     living(state, 'hero').forEach(function (h) {
       per[h.uid] = { unitId: h.uid, name: h.name, incoming: 0,
-        block: h.block, hp: h.hp, net: 0, lethal: false, from: [] };
+        block: h.block, hp: h.hp, hpAfter: h.hp, net: 0, healed: 0,
+        lethal: false, from: [] };
+    });
+    living(state, 'enemy').forEach(function (e) {
+      perEnemy[e.uid] = { enemyId: e.uid, kind: e.kind, dmg: 0, net: 0,
+        bellDmg: 0, total: 0, targets: [] };
+      enemyOrder.push(e.uid);
     });
     var bellIncoming = 0;
     if (state.phase === 'player' || state.phase === 'enemy') {
       var sim = clone(state), events = [];
       if (sim.phase === 'player') {
-        // Heroes ending the phase on ember burn before enemies act.
-        living(sim, 'hero').forEach(function (h) {
-          emberCheck(sim, h, events);
-        });
-        sim.phase = 'enemy';
-        sim.enemyQueue = living(sim, 'enemy').sort(function (a, b) {
-          return b.speed - a.speed || (a.uid < b.uid ? -1 : 1);
-        }).map(function (e) { return e.uid; });
+        // Run the real end-of-phase transition on the clone: ember
+        // ticks (or Cinder Boots heals), hero curse expires, the
+        // objective is checked (a party wiped by ember, or a bell
+        // already down, means enemies never act - no phantom bell
+        // damage), enemy block expires and the queue is built.
+        var ended = endPlayerPhase(sim);
+        sim = ended.state; events = ended.events;
       }
       var guard = 0;
       while (sim.phase === 'enemy' && sim.enemyQueue.length &&
@@ -1146,11 +1341,11 @@
       // Burn (pre-existing or applied this phase, e.g. by a spitter)
       // ticks at the next round start and is part of the damage the
       // hero will actually take, unless the objective is won first.
+      // The round advances before the tick, mirroring
+      // startPlayerPhase, so per-round relics key off the new round.
       if (sim.phase === 'enemy' && living(sim, 'hero').length > 0) {
         sim.round += 1;
-        var winsFirst = objectiveMet(sim);
-        sim.round -= 1;
-        if (!winsFirst)
+        if (!objectiveMet(sim))
           living(sim).forEach(function (u) {
             if (u.statuses.burn > 0 && u.alive) {
               var amt = u.statuses.burn; u.statuses.burn = 0;
@@ -1162,24 +1357,61 @@
       events.forEach(function (ev) {
         if (ev.type === 'damage' && per[ev.unitId]) {
           per[ev.unitId].incoming += ev.amount;
-          per[ev.unitId].net += ev.hpDamage;
           per[ev.unitId].from.push({ enemyId: ev.sourceId || null,
-            kind: ev.kind, dmg: ev.amount });
-        } else if (ev.type === 'bellDamage') bellIncoming += ev.amount;
+            kind: ev.kind, dmg: ev.amount, net: ev.hpDamage });
+          var contrib = ev.sourceId && perEnemy[ev.sourceId];
+          if (contrib) {
+            contrib.dmg += ev.amount;
+            contrib.net += ev.hpDamage;
+            contrib.targets.push({ unitId: ev.unitId, kind: ev.kind,
+              dmg: ev.amount, net: ev.hpDamage });
+          }
+        } else if (ev.type === 'heal' && per[ev.unitId]) {
+          per[ev.unitId].healed += ev.amount;
+        } else if (ev.type === 'bellDamage') {
+          bellIncoming += ev.amount;
+          var bellContrib = ev.sourceId && perEnemy[ev.sourceId];
+          if (bellContrib) {
+            bellContrib.bellDmg += ev.amount;
+            bellContrib.targets.push({ unitId: 'bell', kind: 'bell',
+              dmg: ev.amount, net: ev.amount });
+          }
+        }
+      });
+      enemyOrder.forEach(function (uid) {
+        perEnemy[uid].total = perEnemy[uid].dmg + perEnemy[uid].bellDmg;
       });
       Object.keys(per).forEach(function (uid) {
         var u = unitById(sim, uid);
+        per[uid].hpAfter = u ? Math.max(0, u.hp) : 0;
+        // Net is the actual HP change across the whole simulated
+        // phase, so healing inside it (WARD sigil, Cinder Boots,
+        // Second Wind revive) counts: net can be negative when a
+        // hero ends the phase healthier than they started it.
+        per[uid].net = per[uid].hp - per[uid].hpAfter;
         per[uid].lethal = !!u && !u.alive;
       });
     }
     return { heroes: Object.keys(per).map(function (k) { return per[k]; }),
+      perEnemy: enemyOrder.map(function (k) { return perEnemy[k]; }),
       bell: { incoming: bellIncoming, hp: state.bellHp },
       totalIncoming: Object.keys(per).reduce(function (s, k) {
         return s + per[k].incoming;
       }, 0) };
   }
-
   // ------------------------------------------------------ legal options
+  // True when Kindling centered on (x,y) could paint at least one
+  // sigil: an unoccupied floor/high/spawn/gate tile in the cross.
+  // Shared by legalTargets and doSkill so they can never disagree.
+  function kindlingPaintable(state, x, y) {
+    return [{ x: x, y: y }].concat(DIRS.map(function (d) {
+      return { x: x + d[0], y: y + d[1] };
+    })).some(function (t) {
+      if (!inBounds(t.x, t.y) || unitAt(state, t.x, t.y)) return false;
+      var tt = tileAt(state, t.x, t.y);
+      return tt === '.' || tt === 'H' || tt === 'S' || tt === 'G';
+    });
+  }
   function legalMoves(state, unitId) {
     var unit = unitById(state, unitId);
     if (!unit || !unit.alive || unit.moved) return [];
@@ -1217,28 +1449,48 @@
         HEROES[unit.kind].skills.indexOf(actionId) < 0) return [];
     if ((unit.cooldowns[actionId] || 0) > 0) return [];
     if (skill.target === 'self') {
-      // Bell Slam / Fan of Knives with nobody adjacent is not a
-      // legal use at all (no action, cooldown or War Drum spent).
+      // Bell Slam / Fan of Knives with nobody adjacent, and Toll
+      // with nobody within 2, are not legal uses at all (no action,
+      // cooldown or War Drum spent).
       if ((skill.id === 'bellSlam' || skill.id === 'fanOfKnives') &&
           !living(state, 'enemy').some(function (e) {
             return manhattan(e, unit) === 1;
+          })) return [];
+      if (skill.id === 'toll' &&
+          !living(state, 'enemy').some(function (e) {
+            return manhattan(e, unit) <= 2;
           })) return [];
       return [{ targetId: unit.uid, x: unit.x, y: unit.y }];
     }
     if (skill.target === 'ally')
       return living(state, 'hero').filter(function (h) {
-        return Math.abs(h.x - unit.x) + Math.abs(h.y - unit.y) <= skill.range &&
-          losClear(state, unit, h);
+        if (Math.abs(h.x - unit.x) + Math.abs(h.y - unit.y) > skill.range ||
+            !losClear(state, unit, h)) return false;
+        // Swap Step never targets the Skirmisher herself.
+        if (skill.id === 'swapStep' && h.uid === unit.uid) return false;
+        // Cleanse only on a wounded or burning/cursed ally.
+        if (skill.id === 'cleanse' && h.hp >= h.maxHp &&
+            h.statuses.burn <= 0 && h.statuses.curse <= 0) return false;
+        return true;
       }).map(function (h) {
         return { targetId: h.uid, x: h.x, y: h.y, kind: h.kind };
       });
     if (skill.target === 'tile') {
       var tiles = [];
       for (var y = 0; y < GRID_H; y++)
-        for (var x = 0; x < GRID_W; x++)
-          if (Math.abs(x - unit.x) + Math.abs(y - unit.y) <= skill.range &&
-              tileAt(state, x, y) !== '#' && losClear(state, unit, { x: x, y: y }))
-            tiles.push({ x: x, y: y });
+        for (var x = 0; x < GRID_W; x++) {
+          if (Math.abs(x - unit.x) + Math.abs(y - unit.y) > skill.range ||
+              tileAt(state, x, y) === '#' ||
+              !losClear(state, unit, { x: x, y: y })) continue;
+          // Backdraft only lights tiles that actually hold a sigil.
+          if (skill.id === 'backdraft' && !sigilAt(state, x, y)) continue;
+          // Kindling only lights tiles whose cross can take at
+          // least one sigil - exactly the doSkill paintable check,
+          // so every highlighted tile is a legal use.
+          if (skill.id === 'kindling' && !kindlingPaintable(state, x, y))
+            continue;
+          tiles.push({ x: x, y: y });
+        }
       return tiles;
     }
     if (skill.target === 'dash') {
@@ -1330,8 +1582,14 @@
       return invalid(state, events, 'Unknown or downed hero.');
 
     if (action.type === 'wait') {
+      // Vigil Candle: Wait grants 3 block, but only when it actually
+      // ends the activation - a hero who already moved and acted
+      // cannot farm block by waiting repeatedly.
+      var endsActivation = !(unit.moved && unit.acted);
       unit.moved = true; unit.acted = true;
       events.push({ type: 'wait', unitId: unit.uid });
+      if (endsActivation && hasRelic(state, 'vigilCandle'))
+        gainBlock(state, unit, 3, events, unit.uid);
       refreshIntentDamage(state);
       return { state: state, events: events };
     }
@@ -1422,6 +1680,49 @@
       });
       return true;
     }
+    if (skill.id === 'toll') {
+      var tollTargets = living(state, 'enemy').filter(function (e) {
+        return manhattan(e, unit) <= 2;
+      });
+      if (!tollTargets.length) return false; // empty Toll is illegal
+      emitSkill();
+      var tollDrum = warDrumBonus(state, events);
+      tollTargets.forEach(function (e, i) {
+        var died = dealDamage(state, e, skill.dmg + (i === 0 ? tollDrum : 0),
+          events, { sourceId: unit.uid, kind: skill.id });
+        // Pull survivors 1 toward the Warden; adjacent enemies
+        // stay put (pullUnit), a blocked pull crashes.
+        if (!died && e.alive) pullUnit(state, e, unit, events, unit.uid);
+      });
+      return true;
+    }
+    if (skill.id === 'backdraft') {
+      if (!inBounds(action.x, action.y) ||
+          manhattan(unit, action) > skill.range ||
+          !losClear(state, unit, action)) return false;
+      var sigil = sigilAt(state, action.x, action.y);
+      if (!sigil) return false; // only a sigil tile can be detonated
+      emitSkill();
+      removeSigil(state, sigil);
+      state.ledger.sigilsSprung += 1;
+      events.push({ type: 'detonate', element: sigil.element,
+        x: sigil.x, y: sigil.y, ownerId: sigil.ownerId,
+        unitId: unit.uid });
+      // Flat 3 to enemies on or next to the tile (chain-proof does
+      // not apply - this is the detonation, not chain damage), then
+      // adjacent sigils chain from the detonated tile. The sigil's
+      // own element effect does not apply.
+      var blast = living(state, 'enemy').filter(function (e) {
+        return Math.abs(e.x - sigil.x) + Math.abs(e.y - sigil.y) <= 1;
+      });
+      var blastDrum = blast.length ? warDrumBonus(state, events) : 0;
+      blast.forEach(function (e, i) {
+        dealDamage(state, e, skill.dmg + (i === 0 ? blastDrum : 0),
+          events, { sourceId: unit.uid, kind: skill.id, ranged: true });
+      });
+      chainFrom(state, sigil, events);
+      return true;
+    }
     if (skill.id === 'emberArc' || skill.id === 'kindling') {
       if (!inBounds(action.x, action.y) ||
           manhattan(unit, action) > skill.range ||
@@ -1443,13 +1744,9 @@
           }
         });
       } else {
-        // Pre-check at least one tile can take a sigil.
-        var paintable = tiles.some(function (t) {
-          var tt = tileAt(state, t.x, t.y);
-          return !unitAt(state, t.x, t.y) &&
-            (tt === '.' || tt === 'H' || tt === 'S' || tt === 'G');
-        });
-        if (!paintable) return false;
+        // Pre-check at least one tile can take a sigil (same
+        // predicate legalTargets uses to light tiles).
+        if (!kindlingPaintable(state, action.x, action.y)) return false;
         emitSkill();
         var painted = 0;
         tiles.forEach(function (t) {
@@ -1461,15 +1758,50 @@
       }
       return true;
     }
-    if (skill.id === 'mend' || skill.id === 'aegisBloom') {
+    if (skill.id === 'mend' || skill.id === 'aegisBloom' ||
+        skill.id === 'cleanse' || skill.id === 'swapStep') {
       var ally = unitById(state, action.targetId);
       if (!ally || !ally.alive || ally.side !== 'hero' ||
           manhattan(unit, ally) > skill.range || !losClear(state, unit, ally))
         return false;
+      if (skill.id === 'swapStep' && ally.uid === unit.uid) return false;
+      if (skill.id === 'cleanse' && ally.hp >= ally.maxHp &&
+          ally.statuses.burn <= 0 && ally.statuses.curse <= 0) return false;
       emitSkill();
       if (skill.id === 'mend')
         healUnit(state, ally, skill.heal, events, unit.uid, true);
-      else gainBlock(state, ally, skill.block + rope, events, unit.uid);
+      else if (skill.id === 'aegisBloom')
+        gainBlock(state, ally, skill.block + rope, events, unit.uid);
+      else if (skill.id === 'cleanse') {
+        var cleared = [];
+        if (ally.statuses.burn > 0) cleared.push('burn');
+        if (ally.statuses.curse > 0) cleared.push('curse');
+        ally.statuses.burn = 0; ally.statuses.curse = 0;
+        events.push({ type: 'cleanse', unitId: ally.uid,
+          cleared: cleared, sourceId: unit.uid });
+        healUnit(state, ally, skill.heal, events, unit.uid, true);
+      } else {
+        // Swap Step: exchange tiles, then each hero resolves the
+        // landing tile - ember damage (once per round, Cinder
+        // Boots heals instead), a WARD sigil trigger - and paints
+        // their own sigil there (paintSigil refuses ember and
+        // replaces any other sigil). Neither hero's move is used.
+        var ux = unit.x, uy = unit.y;
+        unit.x = ally.x; unit.y = ally.y;
+        ally.x = ux; ally.y = uy;
+        events.push({ type: 'swap', unitId: unit.uid,
+          targetId: ally.uid,
+          from: { x: ux, y: uy }, to: { x: unit.x, y: unit.y } });
+        [unit, ally].forEach(function (h) {
+          if (!h.alive) return;
+          emberCheck(state, h, events);
+          if (h.alive) onEnterTile(state, h, events, null, false);
+        });
+        [unit, ally].forEach(function (h) {
+          if (h.alive)
+            paintSigil(state, h.x, h.y, h.element, h.uid, events);
+        });
+      }
       return true;
     }
     if (skill.id === 'dashStrike') {
@@ -1688,6 +2020,11 @@
         else dx = 0;
         pushUnit(state, target, dx, dy, intent.push, events, e.uid);
       }
+      // Chainhook: pull the target 1 toward the attacker (Iron
+      // Boots immune, adjacent targets stay put; landing on a
+      // sigil or ember resolves inside pushUnit).
+      if (intent.pull > 0 && target.alive)
+        pullUnit(state, target, e, events, e.uid);
     }
   }
   function startPlayerPhase(state, events) {
@@ -1892,8 +2229,11 @@
           } else if (skill.target === 'tile') {
             legalTargets(movedState, kind, skillId).forEach(function (t) {
               // Only tiles near enemies are worth simulating.
+              // Backdraft also reaches enemies next to chained
+              // sigils, one tile further out.
+              var reach = skillId === 'backdraft' ? 2 : 1;
               var near = living(movedState, 'enemy').some(function (e) {
-                return Math.abs(e.x - t.x) + Math.abs(e.y - t.y) <= 1;
+                return Math.abs(e.x - t.x) + Math.abs(e.y - t.y) <= reach;
               });
               if (near || skillId === 'kindling')
                 consider(moveAction.concat([{ type: 'skill', unitId: kind,
@@ -1937,28 +2277,6 @@
     if (typeof value === 'string') return value.slice(0, 200);
     return value;
   }
-  // Terrain-only BFS distance (units ignored): a legit fromTile may
-  // be occupied by a hero who moved there after the telegraph.
-  function terrainDistance(state, from, to, maxDist) {
-    if (from.x === to.x && from.y === to.y) return 0;
-    var seen = {}, queue = [{ x: from.x, y: from.y, cost: 0 }];
-    seen[from.x + ',' + from.y] = true;
-    while (queue.length) {
-      var cur = queue.shift();
-      if (cur.cost >= maxDist) continue;
-      for (var i = 0; i < 4; i++) {
-        var nx = cur.x + DIRS[i][0], ny = cur.y + DIRS[i][1];
-        var key = nx + ',' + ny;
-        if (seen[key] || !inBounds(nx, ny)) continue;
-        var t = tileAt(state, nx, ny);
-        if (t === '#' || t === 'C' || t === 'B') continue;
-        if (nx === to.x && ny === to.y) return cur.cost + 1;
-        seen[key] = true;
-        queue.push({ x: nx, y: ny, cost: cur.cost + 1 });
-      }
-    }
-    return Infinity;
-  }
   function sanitizeIntent(raw, state, unit) {
     if (!raw || typeof raw !== 'object') return null;
     var def = hasOwn(ENEMIES, unit.kind) ? ENEMIES[unit.kind] : {};
@@ -1976,29 +2294,38 @@
       return { x: t.x | 0, y: t.y | 0 };
     };
     var allowance = def.move + (unit.bonusMove || 0);
-    // Path must be a legal walk from the unit's tile: each step
+    // Path must be an internally legal walk: consecutive steps
     // orthogonally adjacent, on passable terrain, within the move
-    // allowance. Truncate at the first illegal step.
-    var path = [], prev = { x: unit.x, y: unit.y };
+    // allowance. The first step need NOT be adjacent to the unit's
+    // current tile: an enemy pushed after telegraphing keeps its
+    // stale-but-walkable path, and activateEnemy re-paths from the
+    // current tile toward fromTile with the same allowance - so a
+    // refresh cannot change the battle. Truncate only where the
+    // chain itself breaks. A forged path is equally harmless:
+    // movement is always re-pathed and allowance-bounded, and the
+    // attack is revalidated from the tile actually reached.
+    var path = [], prev = null;
     if (Array.isArray(raw.path)) {
       for (var i = 0; i < raw.path.length && path.length < allowance; i++) {
         var step = raw.path[i];
         if (!step || !inBounds(step.x | 0, step.y | 0)) break;
         var sx = step.x | 0, sy = step.y | 0;
-        if (Math.abs(sx - prev.x) + Math.abs(sy - prev.y) !== 1) break;
+        if (prev && Math.abs(sx - prev.x) + Math.abs(sy - prev.y) !== 1)
+          break;
         var tt = tileAt(state, sx, sy);
         if (tt === '#' || tt === 'C' || tt === 'B') break;
         path.push({ x: sx, y: sy });
         prev = { x: sx, y: sy };
       }
     }
-    // fromTile must be reachable within the move allowance on
-    // passable terrain; otherwise the enemy stays where it is.
+    // fromTile is only the re-path destination (and the tile the
+    // telegraphed damage preview is computed from); it must be
+    // passable terrain, but a pushed enemy may legitimately be
+    // further than one move allowance from it - it then walks as
+    // close as its allowance allows, exactly as without a refresh.
     var fromTile = tile(raw.fromTile, unit);
     var fromTerrain = tileAt(state, fromTile.x, fromTile.y);
-    if (fromTerrain === '#' || fromTerrain === 'C' ||
-        fromTerrain === 'B' ||
-        terrainDistance(state, unit, fromTile, allowance) > allowance)
+    if (fromTerrain === '#' || fromTerrain === 'C' || fromTerrain === 'B')
       fromTile = { x: unit.x, y: unit.y };
     var targetTile = tile(raw.targetTile, unit);
     if (def.aoe && type === 'attack' &&
@@ -2012,6 +2339,7 @@
       dmgMod: hasRelic(state, 'frostbrand') ?
         clamp(raw.dmgMod, -2, 0) | 0 : 0,
       push: clamp(raw.push, 0, def.push || 0) | 0,
+      pull: clamp(raw.pull, 0, def.pull || 0) | 0,
       aoe: !!def.aoe, cancelled: !!raw.cancelled };
     // dmg is recomputed exactly from the enemy definition (printed
     // damage + enrage + modifiers, once), never trusted from the
@@ -2032,8 +2360,19 @@
     raw = stripDangerous(raw, 0);
     var state = createRun(clamp(raw.seed, 0, 4294967295) >>> 0);
     state.rngState = clamp(raw.rngState, 0, 4294967295) >>> 0;
-    state.mapIndex = clamp(raw.mapIndex, 0, MAPS.length - 1) | 0;
-    state.nextMapIndex = clamp(raw.nextMapIndex, 0, MAPS.length - 1) | 0;
+    // Version 1 saves predate the three inserted maps (Hookyard at
+    // 3, Unchained Hollow at 7, Grave Choir at 10, boss now 11):
+    // remap old indices so a resumed run lands on the same map it
+    // saved on, never silently shifted. Version 2 indices are
+    // already in the new layout and only clamped.
+    var OLD_MAP_INDEX = [0, 1, 2, 4, 5, 6, 8, 9, 11];
+    var mapIndexOf = function (v) {
+      if ((raw.version | 0) < 2)
+        return OLD_MAP_INDEX[clamp(v, 0, OLD_MAP_INDEX.length - 1) | 0];
+      return clamp(v, 0, MAPS.length - 1) | 0;
+    };
+    state.mapIndex = mapIndexOf(raw.mapIndex);
+    state.nextMapIndex = mapIndexOf(raw.nextMapIndex);
     var map = MAPS[state.mapIndex];
     state.mapId = map.id; state.mapName = map.name; state.act = map.act;
     state.objective = clone(map.objective); // never trust a forged objective
@@ -2061,7 +2400,7 @@
     state.relics = Array.isArray(raw.relics) ? raw.relics.filter(
       function (id, i, arr) {
         return hasOwn(RELICS, id) && arr.indexOf(id) === i;
-      }).slice(0, 12) : [];
+      }).slice(0, 18) : [];
     if (Array.isArray(raw.party))
       state.party = HERO_ORDER.map(function (kind) {
         var p = raw.party.filter(function (q) {
@@ -2082,6 +2421,7 @@
     state.enemySeq = clamp(raw.enemySeq, 0, 100000) | 0;
     state.secondWindUsed = !!raw.secondWindUsed;
     state.warDrumRound = clamp(raw.warDrumRound, -1, 99) | 0;
+    state.bloodLedgerRound = clamp(raw.bloodLedgerRound, -1, 99) | 0;
     // Sigils: known elements, in bounds, deduped, capped.
     var seenSigil = {};
     state.sigils = (Array.isArray(raw.sigils) ? raw.sigils : [])
@@ -2140,7 +2480,15 @@
           dmg: (side === 'hero' ? def.basic.dmg : def.dmg) +
             (party ? party.dmgBonus : 0),
           push: side === 'hero' ? def.basic.push : (def.push || 0),
-          block: clamp(u.block, 0, 30) | 0, alive: hp > 0,
+          pull: side === 'hero' ? 0 : (def.pull || 0),
+          // Rage is gravekeeper-only and capped at 2 stacks.
+          rageStacks: u.kind === 'gravekeeper' ?
+            clamp(u.rageStacks, 0, 2) | 0 : 0,
+          // Enemy block never survives a save: it expires when the
+          // enemy phase starts, and no legit source grants it, so a
+          // forged block cannot make forecast and reality disagree.
+          block: side === 'hero' ? clamp(u.block, 0, 30) | 0 : 0,
+          alive: hp > 0,
           moved: !!u.moved, acted: !!u.acted,
           bonusMove: side === 'hero' ? clamp(u.bonusMove, 0, 3) | 0 : 0,
           movedTiles: u.movedTiles === undefined ?

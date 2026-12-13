@@ -29,10 +29,12 @@
     warden: 'Warden', pyre: 'Pyre', mender: 'Mender', skirmisher: 'Skirmisher',
     husk: 'Husk', skitter: 'Skitter', spitter: 'Spitter', brute: 'Brute',
     lancer: 'Lancer', hexer: 'Hexer', bulwark: 'Bulwark', mortar: 'Mortar',
-    bellkeeper: 'Bellkeeper'
+    bellkeeper: 'Bellkeeper', chainhook: 'Chainhook',
+    unchained: 'Unchained', gravekeeper: 'Gravekeeper'
   };
 
   var reducedMotion = false;
+  var flashCanvas = null;
   var particles = [];
   var floaters = [];
   var shakeMag = 0;
@@ -334,33 +336,33 @@
     ctx.fillStyle = g;
     ctx.fillRect(px, py, TILE, TILE);
     /* stone speckle + cracks */
-    ctx.fillStyle = 'rgba(255,255,255,0.045)';
+    ctx.fillStyle = 'rgba(255,255,255,0.032)';
     for (var i = 0; i < 5; i++) {
       ctx.fillRect(px + hash(x * 7 + i, y) * (TILE - 8),
         py + hash(x, y * 7 + i) * (TILE - 8), 5, 2.4);
     }
     /* per-tile slab seams + tint patches so no two tiles stamp alike */
     var seamX = px + 26 + h1 * 40, seamY = py + 24 + h2 * 44;
-    ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+    ctx.strokeStyle = 'rgba(0,0,0,0.20)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(seamX, py + 2); ctx.lineTo(seamX + (h2 - 0.5) * 10, py + TILE - 2);
     ctx.moveTo(px + 2, seamY); ctx.lineTo(px + TILE - 2, seamY + (h1 - 0.5) * 10);
     ctx.stroke();
     if (h1 > 0.55) { /* moss / ash patch in a corner */
-      ctx.fillStyle = h1 > 0.8 ? 'rgba(74,160,90,0.13)' : 'rgba(190,200,225,0.07)';
+      ctx.fillStyle = h1 > 0.8 ? 'rgba(74,160,90,0.09)' : 'rgba(190,200,225,0.05)';
       ctx.beginPath();
       ctx.ellipse(px + 14 + h2 * 60, py + 12 + h1 * 62, 16 + h2 * 12, 8, h1 * 3, 0, Math.PI * 2);
       ctx.fill();
     }
     if (h2 > 0.86 && t === '.') { /* faint worn rune ring */
-      ctx.strokeStyle = 'rgba(150,175,230,0.16)';
+      ctx.strokeStyle = 'rgba(150,175,230,0.11)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(px + TILE / 2, py + TILE / 2, 24 + h1 * 8, h1 * 6, h1 * 6 + 4.2);
       ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     var cx0 = px + 12 + h1 * 60, cy0 = py + 10 + h2 * 30;
@@ -371,13 +373,13 @@
     if (t === '.' && h1 > 0.78) { /* corner rubble / candle props */
       var rx0 = px + (h2 > 0.5 ? TILE - 18 : 10), ry0 = py + TILE - 12;
       if (h2 > 0.72) {
-        ctx.fillStyle = 'rgba(255,190,90,0.9)';
+        ctx.fillStyle = 'rgba(255,190,90,0.63)';
         ctx.beginPath(); ctx.arc(rx0 + 4, ry0 - 9, 2.6, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#d8cdb2';
         ctx.fillRect(rx0 + 1.5, ry0 - 7, 5, 8);
         ctx.fillRect(rx0 + 9, ry0 - 4, 4, 5);
       } else {
-        ctx.fillStyle = 'rgba(120,135,170,0.55)';
+        ctx.fillStyle = 'rgba(120,135,170,0.39)';
         ctx.beginPath();
         ctx.moveTo(rx0, ry0); ctx.lineTo(rx0 + 7, ry0 - 7); ctx.lineTo(rx0 + 15, ry0);
         ctx.closePath(); ctx.fill();
@@ -434,7 +436,7 @@
       ctx.lineTo(cx - 4, py + TILE - 26);
       ctx.stroke();
       if (h2 > 0.45) { /* carved shield emblem on some pillars */
-        ctx.strokeStyle = 'rgba(190,215,255,0.55)';
+        ctx.strokeStyle = 'rgba(190,215,255,0.39)';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(cx + lean * 0.4, topY + 26);
@@ -449,27 +451,29 @@
       ctx.fillStyle = 'rgba(120,135,170,0.7)';
       ctx.beginPath(); ctx.arc(cx - 28 + h1 * 8, py + TILE - 8, 4, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(cx + 24 + h2 * 8, py + TILE - 7, 3, 0, Math.PI * 2); ctx.fill();
-      text(ctx, 'COVER', cx, py + TILE - 25, '700 10px ' + SANS, 'rgba(190,205,235,0.8)', 'center');
+      /* stamped on the tile at 50% alpha, no pill: terrain is context,
+         decision numbers (DMG/HP/net) keep the only big pills */
+      text(ctx, 'COVER', cx, py + TILE - 25, '700 10px ' + SANS, 'rgba(190,205,235,0.5)', 'center');
     } else if (t === 'E') {
       var pulse = reducedMotion ? 0.75 : 0.65 + 0.35 * Math.sin(time * 3.4 + x * 1.7 + y);
       var eg = ctx.createRadialGradient(cx, cy, 4, cx, cy, 48);
-      eg.addColorStop(0, 'rgba(255,150,40,' + (0.55 * pulse) + ')');
-      eg.addColorStop(0.55, 'rgba(255,80,25,' + (0.3 * pulse) + ')');
+      eg.addColorStop(0, 'rgba(255,150,40,' + (0.39 * pulse) + ')');
+      eg.addColorStop(0.55, 'rgba(255,80,25,' + (0.21 * pulse) + ')');
       eg.addColorStop(1, 'rgba(255,60,20,0)');
       ctx.fillStyle = eg;
       ctx.fillRect(px, py, TILE, TILE);
-      ctx.strokeStyle = 'rgba(255,170,60,' + (0.85 * pulse) + ')';
+      ctx.strokeStyle = 'rgba(255,170,60,' + (0.6 * pulse) + ')';
       ctx.lineWidth = 2.6;
       ctx.beginPath();
       ctx.moveTo(px + 14, py + 62); ctx.lineTo(px + 36, py + 44);
       ctx.lineTo(px + 52, py + 58); ctx.lineTo(px + 76, py + 36);
       ctx.moveTo(px + 36, py + 44); ctx.lineTo(px + 44, py + 24);
       ctx.stroke();
-      text(ctx, '2', cx + 30, py + 20, '900 19px ' + SANS, '#ffb02e', 'center');
+      text(ctx, '2', cx + 30, py + 20, '900 15px ' + SANS, 'rgba(255,176,46,0.55)', 'center');
     } else if (t === 'H') {
       ctx.fillStyle = h1 > 0.5 ? '#333c56' : '#2e3550';
       rr(ctx, px + 7, py + 9, TILE - 14, TILE - 16, 6); ctx.fill();
-      ctx.strokeStyle = 'rgba(245,196,81,0.75)';
+      ctx.strokeStyle = 'rgba(245,196,81,0.53)';
       ctx.lineWidth = 2.4;
       rr(ctx, px + 7, py + 9, TILE - 14, TILE - 16, 6); ctx.stroke();
       /* stacked chevrons: count/offset vary so stamps differ per tile */
@@ -477,7 +481,7 @@
       ctx.fillStyle = C.gold;
       for (var ci = 0; ci < chevs; ci++) {
         var chy = py + 15 + ci * 11, chw = 12 - ci * 2;
-        ctx.globalAlpha = 1 - ci * 0.22;
+        ctx.globalAlpha = 0.7 - ci * 0.15;
         ctx.beginPath();
         ctx.moveTo(cx, chy); ctx.lineTo(cx + chw, chy + 10);
         ctx.lineTo(cx + chw - 5, chy + 10); ctx.lineTo(cx, chy + 4);
@@ -485,12 +489,12 @@
         ctx.closePath(); ctx.fill();
       }
       ctx.globalAlpha = 1;
-      ctx.fillStyle = 'rgba(245,196,81,0.8)';
+      ctx.fillStyle = 'rgba(245,196,81,0.56)';
       [[px + 13, py + 15], [px + TILE - 13, py + 15],
        [px + 13, py + TILE - 21], [px + TILE - 13, py + TILE - 21]].forEach(function (p) {
         ctx.beginPath(); ctx.arc(p[0], p[1], 2.2, 0, Math.PI * 2); ctx.fill();
       });
-      text(ctx, '+1 DMG', cx, py + TILE - 15, '800 11px ' + SANS, C.gold, 'center');
+      text(ctx, '+1 DMG', cx, py + TILE - 15, '800 11px ' + SANS, 'rgba(245,196,81,0.5)', 'center');
     } else if (t === 'B') {
       /* bell sits high in its tile; label at the tile foot, never clipped
          by the top bar even when the bell is on row 0 */
@@ -507,7 +511,7 @@
       }
     } else if (t === 'G') {
       var gg = ctx.createRadialGradient(cx, cy, 4, cx, cy, 52);
-      gg.addColorStop(0, 'rgba(120,255,220,0.5)');
+      gg.addColorStop(0, 'rgba(120,255,220,0.35)');
       gg.addColorStop(1, 'rgba(60,220,190,0)');
       ctx.fillStyle = gg;
       ctx.fillRect(px, py, TILE, TILE);
@@ -571,7 +575,9 @@
     emberHeart: '#ff7a2a', frostbrand: '#59e3ff', stormCoil: '#ffe14d',
     wardstone: '#4ade80', ironBoots: '#a8b4cc', bellRope: '#f5c451',
     cinderBoots: '#ffb02e', highBanner: '#ff3b57', longArm: '#c084fc',
-    secondWind: '#5eead4', sigilInk: '#a78bfa', warDrum: '#ff8a5c'
+    secondWind: '#5eead4', sigilInk: '#a78bfa', warDrum: '#ff8a5c',
+    shatterplate: '#9fd8e8', longFuse: '#ff9a3d', bloodLedger: '#e5484d',
+    graveTithe: '#b8c4a8', metronome: '#ffd23e', vigilCandle: '#ffe9b8'
   };
   function drawRelicIcon(ctx, id, cx, cy, size, time) {
     var col = RELIC_COLORS[id] || C.amber;
@@ -732,6 +738,140 @@
         ctx.beginPath(); ctx.ellipse(0, 13.5, 13, 4, 0, 0, Math.PI); ctx.fill();
         break;
       }
+      case 'shatterplate': { /* cracked plate: shield split by a jagged crack */
+        ctx.beginPath();
+        ctx.moveTo(0, -16); ctx.lineTo(13, -11); ctx.lineTo(13, 3);
+        ctx.quadraticCurveTo(13, 13, 0, 17);
+        ctx.quadraticCurveTo(-13, 13, -13, 3);
+        ctx.lineTo(-13, -11); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#0e2430'; ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(2, -15); ctx.lineTo(-3, -6); ctx.lineTo(4, 0);
+        ctx.lineTo(-2, 8); ctx.lineTo(2, 16);
+        ctx.moveTo(-3, -6); ctx.lineTo(-11, -9);
+        ctx.moveTo(4, 0); ctx.lineTo(12, -3);
+        ctx.stroke();
+        ctx.fillStyle = '#eaf7ff';
+        [[-8, -13], [9, 9], [-9, 6]].forEach(function (q) {
+          ctx.beginPath(); ctx.arc(q[0], q[1], 1.9, 0, Math.PI * 2); ctx.fill();
+        });
+        break;
+      }
+      case 'longFuse': { /* round bomb, fuse curling far out to a spark */
+        ctx.beginPath(); ctx.arc(-3, 6, 12.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.beginPath(); ctx.arc(-8, 1, 3.6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#d8b98a'; ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(2, -4);
+        ctx.quadraticCurveTo(10, -14, 4, -17);
+        ctx.quadraticCurveTo(-2, -20, 5, -19);
+        ctx.stroke();
+        ctx.fillStyle = '#ffd23e';
+        for (var fi = 0; fi < 6; fi++) {
+          var fa = fi * Math.PI / 3;
+          ctx.beginPath();
+          ctx.moveTo(7 + Math.cos(fa) * 3, -19 + Math.sin(fa) * 3);
+          ctx.lineTo(7 + Math.cos(fa) * 7.5, -19 + Math.sin(fa) * 7.5);
+          ctx.lineWidth = 2.2; ctx.strokeStyle = '#ffd23e'; ctx.stroke();
+        }
+        ctx.beginPath(); ctx.arc(7, -19, 3, 0, Math.PI * 2); ctx.fill();
+        break;
+      }
+      case 'bloodLedger': { /* open ledger, red drop over ruled lines */
+        ctx.beginPath();
+        ctx.moveTo(0, -12);
+        ctx.quadraticCurveTo(-9, -16, -16, -13);
+        ctx.lineTo(-16, 13);
+        ctx.quadraticCurveTo(-8, 10, 0, 14);
+        ctx.quadraticCurveTo(8, 10, 16, 13);
+        ctx.lineTo(16, -13);
+        ctx.quadraticCurveTo(9, -16, 0, -12);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = 'rgba(60,8,12,0.75)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(0, 14); ctx.stroke();
+        ctx.lineWidth = 1.7;
+        [-6, 0, 6].forEach(function (ly) {
+          ctx.beginPath();
+          ctx.moveTo(-12, ly); ctx.lineTo(-4, ly + 1.4);
+          ctx.moveTo(4, ly + 1.4); ctx.lineTo(12, ly);
+          ctx.stroke();
+        });
+        ctx.fillStyle = '#ff2233';
+        ctx.beginPath();
+        ctx.moveTo(0, -15);
+        ctx.quadraticCurveTo(5, -7, 4, -3);
+        ctx.quadraticCurveTo(3, 0, 0, 0);
+        ctx.quadraticCurveTo(-3, 0, -4, -3);
+        ctx.quadraticCurveTo(-5, -7, 0, -15);
+        ctx.fill();
+        break;
+      }
+      case 'graveTithe': { /* tombstone with a tithe coin at its foot */
+        ctx.beginPath();
+        ctx.moveTo(-11, 14); ctx.lineTo(-11, -6);
+        ctx.quadraticCurveTo(-11, -17, 0, -17);
+        ctx.quadraticCurveTo(11, -17, 11, -6);
+        ctx.lineTo(11, 14); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = 'rgba(24,32,20,0.8)'; ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(0, -11); ctx.lineTo(0, 3);
+        ctx.moveTo(-5, -6); ctx.lineTo(5, -6);
+        ctx.stroke();
+        ctx.fillStyle = '#f5c451';
+        ctx.beginPath(); ctx.arc(10, 12, 6.4, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#8a6420'; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(10, 12, 4, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = 'rgba(24,32,20,0.65)';
+        ctx.fillRect(-16, 14, 32, 3.4);
+        break;
+      }
+      case 'metronome': { /* pyramid case, pendulum swung off-centre */
+        ctx.beginPath();
+        ctx.moveTo(-6, -16); ctx.lineTo(6, -16);
+        ctx.lineTo(14, 15); ctx.lineTo(-14, 15);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = 'rgba(40,28,4,0.8)';
+        ctx.beginPath();
+        ctx.moveTo(-3.4, -11); ctx.lineTo(3.4, -11);
+        ctx.lineTo(8.6, 11); ctx.lineTo(-8.6, 11);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#ffe9b8'; ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.moveTo(0, 11); ctx.lineTo(7.5, -9); ctx.stroke();
+        ctx.fillStyle = '#ffe9b8';
+        ctx.fillRect(4.4, -8, 6.4, 4.6);
+        ctx.beginPath(); ctx.arc(0, 11, 2.6, 0, Math.PI * 2); ctx.fill();
+        break;
+      }
+      case 'vigilCandle': { /* tall candle, haloed flame, wax drips */
+        var vg3 = ctx.createRadialGradient(0, -11, 1, 0, -11, 17);
+        vg3.addColorStop(0, 'rgba(255,233,184,0.85)');
+        vg3.addColorStop(1, 'rgba(255,190,80,0)');
+        ctx.fillStyle = vg3;
+        ctx.beginPath(); ctx.arc(0, -11, 17, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffb02e';
+        ctx.beginPath();
+        ctx.moveTo(0, -19);
+        ctx.quadraticCurveTo(5.4, -11, 3.4, -6);
+        ctx.quadraticCurveTo(1.6, -3.4, 0, -3.4);
+        ctx.quadraticCurveTo(-3.4, -5, -3.2, -9);
+        ctx.quadraticCurveTo(-3, -14, 0, -19);
+        ctx.fill();
+        ctx.fillStyle = '#fff6dd';
+        ctx.beginPath(); ctx.arc(0, -8, 2.1, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = col;
+        rr(ctx, -6.4, -3, 12.8, 19, 2.4); ctx.fill();
+        ctx.fillStyle = 'rgba(190,150,80,0.85)';
+        ctx.beginPath();
+        ctx.moveTo(-6.4, 0); ctx.quadraticCurveTo(-3, 7, -1.4, 0);
+        ctx.quadraticCurveTo(1.4, 10, 3.4, 0);
+        ctx.quadraticCurveTo(5.4, 5, 6.4, 0);
+        ctx.lineTo(6.4, -3); ctx.lineTo(-6.4, -3);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#8a6420';
+        ctx.fillRect(-11, 16, 22, 3.2);
+        break;
+      }
       default: /* generic sigil diamond */
         ctx.beginPath();
         ctx.moveTo(0, -16); ctx.lineTo(12, 0); ctx.lineTo(0, 16);
@@ -742,7 +882,15 @@
     ctx.restore();
   }
 
-  function drawSigil(ctx, s, time) {
+  var showSigilLabels = false;
+  function sigilLabelVisible(s, ui) {
+    if (showSigilLabels) return true;
+    if (!ui) return false;
+    if (ui.showSigilLabels || ui.staging || ui.tutorial || ui.coachMode) return true;
+    var p = posOf(s);
+    return !!(ui.hover && ui.hover.x === p.x && ui.hover.y === p.y);
+  }
+  function drawSigil(ctx, s, time, ui) {
     var p = posOf(s);
     var c = tileCenter(p.x, p.y);
     var el = sigilElement(s);
@@ -807,7 +955,7 @@
       ctx.lineTo(-10, -8); ctx.closePath(); ctx.stroke();
     }
     ctx.restore();
-    drawSigilLabel(ctx, s);
+    if (sigilLabelVisible(s, ui)) drawSigilLabel(ctx, s);
   }
   /* tiny element label pill at the sigil tile foot, redrawn after units
      in drawBattle so it stays readable in battle screenshots */
@@ -842,23 +990,56 @@
     hexer:      { cloak: '#2a1450', cloak2: '#180b33', trim: '#ff2e88', skin: '#d8c8e8' },
     bulwark:    { cloak: '#3c4450', cloak2: '#232a33', trim: '#8fb4d8', skin: '#a8a294' },
     mortar:     { cloak: '#54432a', cloak2: '#352a18', trim: '#ffb02e', skin: '#c4a87e' },
-    bellkeeper: { cloak: '#4a3510', cloak2: '#2a1e08', trim: '#f5c451', skin: '#e8d8b0' }
+    bellkeeper: { cloak: '#4a3510', cloak2: '#2a1e08', trim: '#f5c451', skin: '#e8d8b0' },
+    chainhook:  { cloak: '#3a2c22', cloak2: '#211812', trim: '#ffb02e', skin: '#c4a888' },
+    unchained:  { cloak: '#26303e', cloak2: '#141c26', trim: '#9fd8e8', skin: '#c9d4e2' },
+    gravekeeper:{ cloak: '#2e3a2a', cloak2: '#1a2418', trim: '#b8c4a8', skin: '#cdbfa4' }
   };
 
-  function cloakBody(ctx, pal, w, h) {
+  /* hem: flat | point | torn | round | none (raised, legs show).
+     opts: {hem, shoulder (width factor), pear (wide low skirt)} */
+  function cloakBody(ctx, pal, w, h, opts) {
+    opts = opts || {};
+    var hem = opts.hem || 'flat';
+    var sw = w * 0.42 * (opts.shoulder || 1);
+    var bw = w * 0.92;
+    var hemY = hem === 'none' ? -15 : 0;
     var g = ctx.createLinearGradient(-w, -h, w, 0);
     g.addColorStop(0, pal.cloak);
     g.addColorStop(1, pal.cloak2);
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.moveTo(-w * 0.42, -h);
-    ctx.quadraticCurveTo(-w, -h * 0.55, -w * 0.92, 0);
-    ctx.lineTo(-w * 0.4, -4);
-    ctx.lineTo(0, 0);
-    ctx.lineTo(w * 0.42, -4);
-    ctx.lineTo(w * 0.92, 0);
-    ctx.quadraticCurveTo(w, -h * 0.55, w * 0.42, -h);
-    ctx.quadraticCurveTo(0, -h * 1.08, -w * 0.42, -h);
+    ctx.moveTo(-sw, -h);
+    if (opts.pear) {
+      ctx.quadraticCurveTo(-w * 0.72, -h * 0.62, -bw, hemY - 6);
+    } else {
+      ctx.quadraticCurveTo(-w, -h * 0.55, -bw, hemY - (hem === 'point' ? 9 : 2));
+    }
+    if (hem === 'point') {
+      ctx.lineTo(0, 1);
+      ctx.lineTo(bw, hemY - 9);
+    } else if (hem === 'torn') {
+      var teeth = 6;
+      for (var ti = 1; ti < teeth; ti++) {
+        var tx = -bw + (2 * bw * ti) / teeth;
+        ctx.lineTo(tx - bw / teeth, hemY - 9 - (ti % 2) * 4);
+        ctx.lineTo(tx, hemY);
+      }
+      ctx.lineTo(bw, hemY);
+    } else if (hem === 'round') {
+      ctx.quadraticCurveTo(0, hemY + 7, bw, hemY - 6);
+    } else { /* flat / none */
+      ctx.lineTo(-bw * 0.4, hemY - 3);
+      ctx.lineTo(0, hemY);
+      ctx.lineTo(bw * 0.42, hemY - 3);
+      ctx.lineTo(bw, hemY);
+    }
+    if (opts.pear) {
+      ctx.quadraticCurveTo(w * 0.72, -h * 0.62, sw, -h);
+    } else {
+      ctx.quadraticCurveTo(w, -h * 0.55, sw, -h);
+    }
+    ctx.quadraticCurveTo(0, -h * 1.08, -sw, -h);
     ctx.closePath();
     ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,0.45)';
@@ -869,8 +1050,8 @@
     ctx.globalAlpha = 0.55;
     ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(-w * 0.42, -h);
-    ctx.quadraticCurveTo(-w, -h * 0.55, -w * 0.92, -2);
+    ctx.moveTo(-sw, -h);
+    ctx.quadraticCurveTo(-w, -h * 0.55, -bw, hemY - 2);
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
@@ -906,51 +1087,90 @@
     ctx.restore();
   }
 
+  /* Silhouette proportions per kind: readable in pure black-and-white.
+     sx/sy scale about the feet anchor, lean tilts the whole figure,
+     hem/shoulder feed cloakBody, top = approx head/weapon extent for
+     portrait fitting. */
+  var SHAPE = {
+    warden:     { sx: 1.16, sy: 0.92, lean: 0,     hem: 'flat',  shoulder: 1.35, top: 92 },
+    pyre:       { sx: 0.86, sy: 1.10, lean: -0.02, hem: 'point', shoulder: 0.75, top: 118 },
+    mender:     { sx: 1.08, sy: 0.98, lean: 0,     hem: 'round', shoulder: 0.85, top: 86, pear: true },
+    skirmisher: { sx: 0.90, sy: 0.88, lean: 0.175, hem: 'point', shoulder: 0.80, top: 78 },
+    husk:       { sx: 1.00, sy: 0.94, lean: 0.13,  hem: 'torn',  shoulder: 1.00, top: 74 },
+    skitter:    { sx: 1.24, sy: 0.74, lean: 0,     hem: 'flat',  shoulder: 1.20, top: 52 },
+    spitter:    { sx: 1.06, sy: 0.96, lean: 0.06,  hem: 'round', shoulder: 0.90, top: 84 },
+    brute:      { sx: 1.02, sy: 1.04, lean: 0.03,  hem: 'torn',  shoulder: 1.50, top: 102 },
+    lancer:     { sx: 0.82, sy: 1.13, lean: -0.03, hem: 'point', shoulder: 0.80, top: 124 },
+    hexer:      { sx: 0.84, sy: 1.11, lean: 0.05,  hem: 'point', shoulder: 0.75, top: 128 },
+    bulwark:    { sx: 1.14, sy: 0.98, lean: 0,     hem: 'flat',  shoulder: 1.30, top: 80 },
+    mortar:     { sx: 1.04, sy: 0.94, lean: 0,     hem: 'flat',  shoulder: 1.00, top: 96 },
+    bellkeeper: { sx: 1.05, sy: 1.05, lean: 0,     hem: 'torn',  shoulder: 1.20, top: 132 },
+    chainhook:  { sx: 0.96, sy: 0.94, lean: 0.16,  hem: 'torn',  shoulder: 0.90, top: 92 },
+    unchained:  { sx: 0.92, sy: 1.08, lean: -0.04, hem: 'none',  shoulder: 0.85, top: 96 },
+    gravekeeper:{ sx: 1.08, sy: 1.00, lean: 0.09,  hem: 'torn',  shoulder: 1.10, top: 104 }
+  };
+  function shapeOf(kind) { return SHAPE[kind] || SHAPE.husk; }
+  /* scale that fits a figure's full height into maxH (portraits/clips) */
+  function figureFit(kind, maxH, cap) {
+    return Math.min(cap || 1, maxH / (shapeOf(kind).top * shapeOf(kind).sy));
+  }
   function drawFigure(ctx, kind, time, seed) {
     var pal = PALETTES[kind] || PALETTES.husk;
+    var shape = shapeOf(kind);
     var bob = reducedMotion ? 0 : Math.sin(time * 2.3 + seed * 1.9) * 2.2;
     ctx.translate(0, bob);
+    ctx.rotate(shape.lean);
+    ctx.scale(shape.sx, shape.sy);
     var i;
     switch (kind) {
       case 'warden': {
-        cloakBody(ctx, pal, 30, 52);
+        cloakBody(ctx, pal, 34, 48, shape);
         /* tower shield front-left */
         var sg = ctx.createLinearGradient(-34, -58, -6, -4);
         sg.addColorStop(0, '#2b7d99'); sg.addColorStop(1, '#123c4d');
         ctx.fillStyle = sg;
         ctx.beginPath();
-        ctx.moveTo(-36, -60); ctx.lineTo(-8, -60); ctx.lineTo(-8, -22);
-        ctx.quadraticCurveTo(-8, -6, -22, -2);
-        ctx.quadraticCurveTo(-36, -6, -36, -22);
+        ctx.moveTo(-40, -64); ctx.lineTo(-4, -64); ctx.lineTo(-4, -20);
+        ctx.quadraticCurveTo(-4, -5, -22, -1);
+        ctx.quadraticCurveTo(-40, -5, -40, -20);
         ctx.closePath(); ctx.fill();
         ctx.strokeStyle = C.cyan; ctx.lineWidth = 2.6; ctx.stroke();
-        drawBell(ctx, -22, -30, 0.42, time);
-        /* mace right */
-        ctx.strokeStyle = '#8a93a8'; ctx.lineWidth = 5;
-        ctx.beginPath(); ctx.moveTo(24, -34); ctx.lineTo(38, -58); ctx.stroke();
+        drawBell(ctx, -22, -32, 0.5, time);
+        /* hammer raised overhead, right */
+        ctx.strokeStyle = '#8a93a8'; ctx.lineWidth = 5.4; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(22, -40); ctx.lineTo(36, -76); ctx.stroke();
+        ctx.lineCap = 'butt';
+        ctx.save(); ctx.translate(39, -82); ctx.rotate(0.5);
         ctx.fillStyle = '#c7d2e8';
-        ctx.beginPath(); ctx.arc(40, -62, 9, 0, Math.PI * 2); ctx.fill();
+        rr(ctx, -14, -8, 28, 16, 3); ctx.fill();
         ctx.fillStyle = C.cyan;
-        ctx.beginPath(); ctx.arc(40, -62, 3.6, 0, Math.PI * 2); ctx.fill();
-        ctx.save(); ctx.translate(2, -62); hoodHead(ctx, pal, 13); ctx.restore();
-        /* helm crest */
-        ctx.fillStyle = C.cyan;
-        ctx.beginPath();
-        ctx.moveTo(-8, -76); ctx.quadraticCurveTo(2, -90, 14, -78);
-        ctx.quadraticCurveTo(2, -82, -8, -76); ctx.fill();
+        ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+        /* square helm: flat top, straight sides, eye slit */
+        ctx.fillStyle = '#2b7d99';
+        rr(ctx, -3, -78, 27, 30, 2); ctx.fill();
+        ctx.strokeStyle = C.cyan; ctx.lineWidth = 2.4;
+        rr(ctx, -3, -78, 27, 30, 2); ctx.stroke();
+        ctx.fillStyle = '#0d2c3a';
+        ctx.fillRect(0, -66, 21, 6);
+        ctx.fillStyle = '#bff3ff';
+        ctx.fillRect(4, -64.4, 4.6, 2.8);
+        ctx.fillRect(13, -64.4, 4.6, 2.8);
+        ctx.fillStyle = C.cyan; /* flat crest bar */
+        ctx.fillRect(1, -84, 19, 6);
         break;
       }
       case 'pyre': {
-        cloakBody(ctx, pal, 26, 50);
+        cloakBody(ctx, pal, 22, 56, shape);
         /* flame hair */
         var fl = reducedMotion ? 0 : Math.sin(time * 7 + seed) * 3;
         ctx.fillStyle = '#ff7a2a';
         ctx.beginPath();
-        ctx.moveTo(-13, -66);
-        ctx.quadraticCurveTo(-16, -88, -4 + fl, -96);
-        ctx.quadraticCurveTo(0, -84, 5 + fl, -100);
-        ctx.quadraticCurveTo(14, -86, 13, -66);
-        ctx.quadraticCurveTo(0, -58, -13, -66);
+        ctx.moveTo(-14, -68);
+        ctx.quadraticCurveTo(-19, -94, -6 + fl, -106);
+        ctx.quadraticCurveTo(-1, -92, 4 + fl, -112);
+        ctx.quadraticCurveTo(16, -94, 14, -68);
+        ctx.quadraticCurveTo(0, -59, -14, -68);
         ctx.fill();
         ctx.fillStyle = '#ffd23e';
         ctx.beginPath();
@@ -962,22 +1182,24 @@
         ctx.save(); ctx.translate(0, -60); hoodHead(ctx, pal, 12, '#5c1e08'); ctx.restore();
         /* staff with ember orb */
         ctx.strokeStyle = '#5c3a20'; ctx.lineWidth = 4.4;
-        ctx.beginPath(); ctx.moveTo(26, -2); ctx.lineTo(32, -70); ctx.stroke();
-        var og = ctx.createRadialGradient(33, -78, 2, 33, -78, 20);
+        ctx.beginPath(); ctx.moveTo(24, -2); ctx.lineTo(31, -88); ctx.stroke();
+        var og = ctx.createRadialGradient(32, -96, 2, 32, -96, 20);
         og.addColorStop(0, 'rgba(255,210,62,0.95)');
         og.addColorStop(0.4, 'rgba(255,122,42,0.8)');
         og.addColorStop(1, 'rgba(255,80,20,0)');
         ctx.fillStyle = og;
-        ctx.beginPath(); ctx.arc(33, -78, 20, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(32, -96, 20, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#fff3c4';
-        ctx.beginPath(); ctx.arc(33, -78, 6.4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(32, -96, 6.4, 0, Math.PI * 2); ctx.fill();
         /* ember sash */
         ctx.strokeStyle = C.amber; ctx.lineWidth = 4;
         ctx.beginPath(); ctx.moveTo(-16, -44); ctx.lineTo(16, -26); ctx.stroke();
         break;
       }
       case 'mender': {
-        cloakBody(ctx, pal, 27, 51);
+        cloakBody(ctx, pal, 31, 50, shape);
+        ctx.fillStyle = '#5c3a20'; /* big hair bun behind the head */
+        ctx.beginPath(); ctx.arc(0, -76, 11, 0, Math.PI * 2); ctx.fill();
         ctx.save(); ctx.translate(0, -61); hoodHead(ctx, pal, 12.5, '#12351f'); ctx.restore();
         /* bloom crown */
         for (i = 0; i < 5; i++) {
@@ -996,10 +1218,14 @@
         ctx.fillStyle = lg;
         ctx.beginPath(); ctx.arc(-33, -22, 26, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#243528';
-        rr(ctx, -41, -34, 16, 24, 3); ctx.fill();
-        ctx.strokeStyle = '#a7f3c9'; ctx.lineWidth = 2; ctx.stroke();
+        rr(ctx, -45, -40, 24, 34, 4); ctx.fill();
+        ctx.strokeStyle = '#a7f3c9'; ctx.lineWidth = 2.4; ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-45, -29); ctx.lineTo(-21, -29);
+        ctx.moveTo(-45, -17); ctx.lineTo(-21, -17);
+        ctx.stroke();
         ctx.fillStyle = '#d9ffe2';
-        ctx.beginPath(); ctx.arc(-33, -22, 5.4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(-33, -23, 7.4, 0, Math.PI * 2); ctx.fill();
         /* ward cross on chest */
         ctx.fillStyle = '#d9ffe2';
         ctx.fillRect(-2.6, -46, 5.2, 18);
@@ -1007,23 +1233,30 @@
         break;
       }
       case 'skirmisher': {
-        cloakBody(ctx, pal, 22, 48);
+        cloakBody(ctx, pal, 20, 44, shape);
         ctx.save(); ctx.translate(0, -58); hoodHead(ctx, pal, 11.5, '#24103d'); ctx.restore();
         /* scarf flowing */
         var sw = reducedMotion ? 0 : Math.sin(time * 3.4 + seed) * 4;
         ctx.fillStyle = '#c084fc';
         ctx.beginPath();
         ctx.moveTo(-8, -52);
-        ctx.quadraticCurveTo(-34, -48 + sw, -42, -30 + sw);
-        ctx.quadraticCurveTo(-26, -34, -10, -40);
+        ctx.quadraticCurveTo(-42, -50 + sw, -54, -24 + sw);
+        ctx.quadraticCurveTo(-34, -30, -10, -38);
         ctx.closePath(); ctx.fill();
-        /* twin knives */
+        ctx.beginPath();
+        ctx.moveTo(-10, -44);
+        ctx.quadraticCurveTo(-38, -36 + sw, -46, -12 + sw);
+        ctx.quadraticCurveTo(-28, -20, -12, -32);
+        ctx.closePath(); ctx.fill();
+        /* twin knives crossed in an X in front of the chest */
         ctx.fillStyle = '#e8ecf4';
         ctx.beginPath();
-        ctx.moveTo(20, -36); ctx.lineTo(40, -52); ctx.lineTo(34, -30);
+        ctx.moveTo(-22, -14); ctx.lineTo(30, -58); ctx.lineTo(36, -48);
+        ctx.lineTo(-12, -8);
         ctx.closePath(); ctx.fill();
         ctx.beginPath();
-        ctx.moveTo(-20, -30); ctx.lineTo(-38, -42); ctx.lineTo(-30, -20);
+        ctx.moveTo(22, -14); ctx.lineTo(-30, -58); ctx.lineTo(-36, -48);
+        ctx.lineTo(12, -8);
         ctx.closePath(); ctx.fill();
         ctx.strokeStyle = '#f5c451'; ctx.lineWidth = 3.4;
         ctx.beginPath(); ctx.moveTo(18, -38); ctx.lineTo(24, -30); ctx.stroke();
@@ -1037,8 +1270,8 @@
         break;
       }
       case 'husk': {
-        cloakBody(ctx, pal, 26, 48);
-        ctx.save(); ctx.translate(3, -56); ctx.rotate(0.16);
+        cloakBody(ctx, pal, 27, 44, shape);
+        ctx.save(); ctx.translate(7, -48); ctx.rotate(0.34);
         ctx.fillStyle = pal.skin;
         ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = 'rgba(0,0,0,0.35)';
@@ -1047,8 +1280,16 @@
         ctx.strokeStyle = '#3a382e'; ctx.lineWidth = 2.4;
         ctx.beginPath(); ctx.moveTo(-5, 7); ctx.lineTo(6, 6); ctx.stroke();
         ctx.restore();
-        /* dragging claw arm */
+        /* long dragging claw arms, knuckles near the ground */
         ctx.strokeStyle = pal.skin; ctx.lineWidth = 7; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-16, -36); ctx.lineTo(-34, -8); ctx.stroke();
+        ctx.lineWidth = 3;
+        for (i = -1; i <= 1; i++) {
+          ctx.beginPath();
+          ctx.moveTo(-34, -8); ctx.lineTo(-40 + i * 5, 1);
+          ctx.stroke();
+        }
+        ctx.lineWidth = 7;
         ctx.beginPath(); ctx.moveTo(18, -38); ctx.lineTo(34, -14); ctx.stroke();
         ctx.lineWidth = 3;
         for (i = -1; i <= 1; i++) {
@@ -1063,7 +1304,7 @@
         /* low many-legged body */
         ctx.strokeStyle = '#241838'; ctx.lineWidth = 5; ctx.lineCap = 'round';
         for (i = 0; i < 4; i++) {
-          var lx = -24 + i * 15;
+          var lx = -30 + i * 19;
           var wig = reducedMotion ? 0 : Math.sin(time * 9 + i * 1.7 + seed) * 3;
           ctx.beginPath();
           ctx.moveTo(lx, -18);
@@ -1080,9 +1321,9 @@
         var bg2 = ctx.createRadialGradient(-6, -34, 4, 0, -26, 38);
         bg2.addColorStop(0, '#5b3a7d'); bg2.addColorStop(1, '#241838');
         ctx.fillStyle = bg2;
-        ctx.beginPath(); ctx.ellipse(0, -26, 30, 19, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(0, -22, 37, 16, 0, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = C.magenta; ctx.lineWidth = 2.4;
-        ctx.beginPath(); ctx.ellipse(0, -26, 30, 19, 0, Math.PI * 1.05, Math.PI * 1.75); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(0, -22, 37, 16, 0, Math.PI * 1.05, Math.PI * 1.75); ctx.stroke();
         ctx.fillStyle = '#ff2e88';
         ctx.beginPath(); ctx.arc(-10, -38, 4, 0, Math.PI * 2); ctx.fill();
         ctx.beginPath(); ctx.arc(8, -42, 3, 0, Math.PI * 2); ctx.fill();
@@ -1096,18 +1337,18 @@
         break;
       }
       case 'spitter': {
-        cloakBody(ctx, pal, 27, 46);
+        cloakBody(ctx, pal, 24, 42, shape);
         /* bulbous throat sac */
         var sacPulse = reducedMotion ? 1 : 1 + Math.sin(time * 2.8 + seed) * 0.07;
         var sg2 = ctx.createRadialGradient(0, -40, 3, 0, -40, 24);
         sg2.addColorStop(0, '#d8f07a'); sg2.addColorStop(1, '#6d8a26');
         ctx.fillStyle = sg2;
         ctx.beginPath();
-        ctx.ellipse(0, -40, 17 * sacPulse, 20 * sacPulse, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, -36, 21 * sacPulse, 25 * sacPulse, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = 'rgba(255,255,255,0.5)';
         ctx.beginPath(); ctx.arc(-6, -50, 4.4, 0, Math.PI * 2); ctx.fill();
-        ctx.save(); ctx.translate(0, -66);
+        ctx.save(); ctx.translate(0, -68);
         ctx.fillStyle = pal.skin;
         ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.fill();
         glowEyes(ctx, 11, '#b5e048');
@@ -1126,14 +1367,14 @@
         break;
       }
       case 'brute': {
-        cloakBody(ctx, pal, 38, 56);
+        cloakBody(ctx, pal, 36, 54, shape);
         /* massive shoulders */
         ctx.fillStyle = '#8a3a2e';
-        ctx.beginPath(); ctx.arc(-30, -52, 17, 0, Math.PI * 2); ctx.fill();
-        ctx.beginPath(); ctx.arc(30, -52, 17, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(-36, -52, 20, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(36, -52, 20, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = '#ff7a5c'; ctx.lineWidth = 2.6;
-        ctx.beginPath(); ctx.arc(-30, -52, 17, Math.PI * 0.9, Math.PI * 1.7); ctx.stroke();
-        ctx.beginPath(); ctx.arc(30, -52, 17, Math.PI * 1.3, Math.PI * 2.1); ctx.stroke();
+        ctx.beginPath(); ctx.arc(-36, -52, 20, Math.PI * 0.9, Math.PI * 1.7); ctx.stroke();
+        ctx.beginPath(); ctx.arc(36, -52, 20, Math.PI * 1.3, Math.PI * 2.1); ctx.stroke();
         /* horned head */
         ctx.fillStyle = '#e8dcc4';
         ctx.beginPath();
@@ -1143,25 +1384,25 @@
         ctx.moveTo(12, -72); ctx.quadraticCurveTo(30, -84, 34, -68);
         ctx.quadraticCurveTo(22, -66, 13, -62); ctx.closePath(); ctx.fill();
         ctx.fillStyle = pal.skin;
-        ctx.beginPath(); ctx.arc(0, -64, 14, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(0, -57, 13, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = 'rgba(0,0,0,0.35)';
-        ctx.fillRect(-14, -78, 28, 9);
-        ctx.save(); ctx.translate(0, -64); glowEyes(ctx, 14, '#ff3b57'); ctx.restore();
+        ctx.fillRect(-13, -70, 26, 9);
+        ctx.save(); ctx.translate(0, -57); glowEyes(ctx, 13, '#ff3b57'); ctx.restore();
         ctx.fillStyle = '#e8ecf4';
         ctx.beginPath();
-        ctx.moveTo(-7, -53); ctx.lineTo(-4, -45); ctx.lineTo(-1, -53);
-        ctx.moveTo(2, -53); ctx.lineTo(5, -45); ctx.lineTo(8, -53);
+        ctx.moveTo(-7, -47); ctx.lineTo(-4, -39); ctx.lineTo(-1, -47);
+        ctx.moveTo(2, -47); ctx.lineTo(5, -39); ctx.lineTo(8, -47);
         ctx.fill();
         /* club */
         ctx.strokeStyle = '#5c3a20'; ctx.lineWidth = 8; ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(34, -36); ctx.lineTo(48, -72); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(36, -44); ctx.lineTo(52, -86); ctx.stroke();
         ctx.lineCap = 'butt';
         ctx.fillStyle = '#7a5230';
-        ctx.beginPath(); ctx.ellipse(50, -78, 11, 15, 0.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(54, -94, 12, 17, 0.5, 0, Math.PI * 2); ctx.fill();
         break;
       }
       case 'lancer': {
-        cloakBody(ctx, pal, 24, 54);
+        cloakBody(ctx, pal, 20, 58, shape);
         ctx.save(); ctx.translate(0, -64);
         ctx.fillStyle = '#4a5878';
         ctx.beginPath();
@@ -1171,36 +1412,39 @@
         ctx.fillStyle = '#141a28';
         ctx.fillRect(-9, -3, 18, 4.6);
         ctx.save(); ctx.translate(0, -0.6); glowEyes(ctx, 11, '#ff3b57'); ctx.restore();
-        ctx.fillStyle = C.red;
+        ctx.fillStyle = C.red; /* long plume streaming back */
         ctx.beginPath();
-        ctx.moveTo(0, -16); ctx.quadraticCurveTo(16, -26, 24, -14);
-        ctx.quadraticCurveTo(10, -14, 0, -10); ctx.closePath(); ctx.fill();
+        ctx.moveTo(0, -16); ctx.quadraticCurveTo(24, -30, 38, -12);
+        ctx.quadraticCurveTo(18, -12, 0, -9); ctx.closePath(); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(2, -13); ctx.quadraticCurveTo(22, -20, 32, -6);
+        ctx.quadraticCurveTo(16, -7, 2, -7); ctx.closePath(); ctx.fill();
         ctx.restore();
         /* long spear diagonal */
         ctx.strokeStyle = '#a8b4cc'; ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.moveTo(-30, -6); ctx.lineTo(38, -84); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-36, 0); ctx.lineTo(42, -104); ctx.stroke();
         ctx.fillStyle = '#e8ecf4';
         ctx.beginPath();
-        ctx.moveTo(38, -84); ctx.lineTo(52, -98); ctx.lineTo(46, -78);
+        ctx.moveTo(42, -104); ctx.lineTo(56, -120); ctx.lineTo(49, -98);
         ctx.closePath(); ctx.fill();
         ctx.fillStyle = C.red;
         ctx.beginPath();
-        ctx.moveTo(30, -72); ctx.lineTo(46, -66); ctx.lineTo(32, -58);
+        ctx.moveTo(34, -92); ctx.lineTo(52, -84); ctx.lineTo(36, -74);
         ctx.closePath(); ctx.fill();
         break;
       }
       case 'hexer': {
-        cloakBody(ctx, pal, 25, 56);
+        cloakBody(ctx, pal, 21, 58, shape);
         /* tall crooked hat */
         ctx.fillStyle = '#1e0d40';
         ctx.beginPath();
         ctx.moveTo(-16, -70);
-        ctx.quadraticCurveTo(-10, -102, 8, -112);
-        ctx.quadraticCurveTo(4, -96, 16, -70);
+        ctx.quadraticCurveTo(-12, -110, 14, -124);
+        ctx.quadraticCurveTo(6, -104, 16, -70);
         ctx.closePath(); ctx.fill();
         ctx.strokeStyle = C.magenta; ctx.lineWidth = 2.4;
         ctx.beginPath();
-        ctx.moveTo(-16, -70); ctx.quadraticCurveTo(-10, -102, 8, -112);
+        ctx.moveTo(-16, -70); ctx.quadraticCurveTo(-12, -110, 14, -124);
         ctx.stroke();
         ctx.fillStyle = '#2a1450';
         ctx.beginPath(); ctx.ellipse(0, -69, 21, 5.6, 0, 0, Math.PI * 2); ctx.fill();
@@ -1212,50 +1456,55 @@
         glowEyes(ctx, 11, '#ff2e88');
         ctx.restore();
         /* floating eye orb */
-        var oy = -52 + (reducedMotion ? 0 : Math.sin(time * 2.6 + seed) * 4);
-        var og2 = ctx.createRadialGradient(34, oy, 2, 34, oy, 20);
+        var oy = -58 + (reducedMotion ? 0 : Math.sin(time * 2.6 + seed) * 4);
+        var og2 = ctx.createRadialGradient(44, oy, 2, 44, oy, 20);
         og2.addColorStop(0, 'rgba(255,120,200,0.9)');
         og2.addColorStop(1, 'rgba(255,46,136,0)');
         ctx.fillStyle = og2;
-        ctx.beginPath(); ctx.arc(34, oy, 20, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(44, oy, 20, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#f5e8ff';
-        ctx.beginPath(); ctx.arc(34, oy, 8.4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(44, oy, 8.4, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = C.magenta;
-        ctx.beginPath(); ctx.arc(34, oy, 4.2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(44, oy, 4.2, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = '#14061f';
-        ctx.beginPath(); ctx.arc(34, oy, 1.9, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(44, oy, 1.9, 0, Math.PI * 2); ctx.fill();
         break;
       }
       case 'bulwark': {
-        cloakBody(ctx, pal, 32, 52);
-        /* huge riveted shield */
-        var bsg = ctx.createLinearGradient(-30, -70, 30, -4);
+        /* the shield is the body: one big rectangle, only an eye slit */
+        var bsg = ctx.createLinearGradient(-34, -74, 34, 0);
         bsg.addColorStop(0, '#5b6b82'); bsg.addColorStop(0.5, '#3c475a'); bsg.addColorStop(1, '#232c3a');
         ctx.fillStyle = bsg;
+        rr(ctx, -34, -74, 68, 74, 4); ctx.fill();
+        ctx.strokeStyle = '#8fb4d8'; ctx.lineWidth = 3.4;
+        rr(ctx, -34, -74, 68, 74, 4); ctx.stroke();
+        ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.moveTo(-30, -68); ctx.lineTo(30, -68); ctx.lineTo(30, -24);
-        ctx.quadraticCurveTo(30, -6, 0, -1);
-        ctx.quadraticCurveTo(-30, -6, -30, -24);
-        ctx.closePath(); ctx.fill();
-        ctx.strokeStyle = '#8fb4d8'; ctx.lineWidth = 3; ctx.stroke();
-        ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(-30, -44); ctx.lineTo(30, -44);
-        ctx.moveTo(0, -68); ctx.lineTo(0, -6);
+        ctx.moveTo(-34, -38); ctx.lineTo(34, -38);
+        ctx.moveTo(0, -74); ctx.lineTo(0, 0);
         ctx.stroke();
         ctx.fillStyle = '#c7d2e8';
-        [[-22, -60], [22, -60], [-22, -30], [22, -30], [0, -44]].forEach(function (p) {
-          ctx.beginPath(); ctx.arc(p[0], p[1], 3.2, 0, Math.PI * 2); ctx.fill();
-        });
-        /* helm slit above shield */
-        ctx.fillStyle = '#2c3542';
-        ctx.beginPath(); ctx.arc(0, -72, 13, Math.PI, 0); ctx.fill();
-        ctx.fillRect(-13, -72, 26, 7);
-        ctx.save(); ctx.translate(0, -68); glowEyes(ctx, 12, '#8fb4d8'); ctx.restore();
+        [[-26, -66], [26, -66], [-26, -10], [26, -10], [-26, -38], [26, -38]]
+          .forEach(function (q) {
+            ctx.beginPath(); ctx.arc(q[0], q[1], 3.2, 0, Math.PI * 2); ctx.fill();
+          });
+        /* eye slit: the only sign of a wearer */
+        ctx.fillStyle = '#0a0e16';
+        rr(ctx, -17, -60, 34, 9, 4); ctx.fill();
+        ctx.save();
+        ctx.shadowColor = '#8fb4d8'; ctx.shadowBlur = 8;
+        ctx.fillStyle = '#cfe8ff';
+        ctx.fillRect(-11, -57.4, 7, 3.6);
+        ctx.fillRect(4, -57.4, 7, 3.6);
+        ctx.restore();
+        /* feet stubs under the slab */
+        ctx.fillStyle = '#1a212e';
+        ctx.fillRect(-24, -2, 15, 4);
+        ctx.fillRect(9, -2, 15, 4);
         break;
       }
       case 'mortar': {
-        cloakBody(ctx, pal, 26, 44);
+        cloakBody(ctx, pal, 26, 44, shape);
         ctx.save(); ctx.translate(-14, -56); hoodHead(ctx, pal, 11, '#3a2a10'); ctx.restore();
         /* tripod tube */
         ctx.strokeStyle = '#3c3428'; ctx.lineWidth = 5; ctx.lineCap = 'round';
@@ -1267,11 +1516,12 @@
         var mg = ctx.createLinearGradient(-11, 0, 11, 0);
         mg.addColorStop(0, '#6b5a3a'); mg.addColorStop(0.5, '#9a7f52'); mg.addColorStop(1, '#4a3d26');
         ctx.fillStyle = mg;
-        rr(ctx, -11, -52, 22, 54, 6); ctx.fill();
+        rr(ctx, -15, -68, 30, 70, 7); ctx.fill();
         ctx.fillStyle = '#14100a';
-        ctx.beginPath(); ctx.ellipse(0, -52, 10, 4.6, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(0, -68, 13.5, 6, 0, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = C.amber; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.moveTo(-11, -38); ctx.lineTo(11, -38); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-15, -50); ctx.lineTo(15, -50); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-15, -24); ctx.lineTo(15, -24); ctx.stroke();
         ctx.restore();
         /* ember shell in hand */
         ctx.fillStyle = '#2c2c35';
@@ -1323,7 +1573,7 @@
         ctx.beginPath(); ctx.arc(0, 21, 4.6, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
         /* long coat body, narrower than the old bell blob */
-        cloakBody(ctx, pal, 33, 64);
+        cloakBody(ctx, pal, 35, 66, shape);
         /* torn gold sash + chest toll-ring */
         ctx.strokeStyle = '#c9973a'; ctx.lineWidth = 5;
         ctx.beginPath(); ctx.moveTo(-18, -52); ctx.lineTo(16, -30); ctx.stroke();
@@ -1384,8 +1634,135 @@
         }
         break;
       }
+      case 'chainhook': {
+        /* hunched hauler: chain over the shoulder ending in a big hook */
+        cloakBody(ctx, pal, 25, 46, shape);
+        ctx.save(); ctx.translate(6, -52); ctx.rotate(0.3);
+        ctx.fillStyle = pal.skin;
+        ctx.beginPath(); ctx.arc(0, 0, 11.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.beginPath(); ctx.arc(0, -5, 11.5, Math.PI, Math.PI * 2); ctx.fill();
+        glowEyes(ctx, 11.5, '#ffb02e');
+        ctx.restore();
+        /* chain: dashed links from the back hand up to the hook */
+        var sway3 = reducedMotion ? 0 : Math.sin(time * 2.2 + seed) * 3;
+        ctx.strokeStyle = '#a8b4cc'; ctx.lineWidth = 3.4;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(-24, -18);
+        ctx.quadraticCurveTo(-38, -52, -14, -66);
+        ctx.quadraticCurveTo(14, -82, 34 + sway3, -70);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        /* the hook itself, oversized */
+        ctx.strokeStyle = '#e8ecf4'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(34 + sway3, -70);
+        ctx.quadraticCurveTo(52 + sway3, -66, 50 + sway3, -48);
+        ctx.quadraticCurveTo(48 + sway3, -34, 36 + sway3, -36);
+        ctx.stroke();
+        ctx.lineCap = 'butt';
+        ctx.fillStyle = '#e8ecf4';
+        ctx.beginPath();
+        ctx.moveTo(36 + sway3, -36); ctx.lineTo(27 + sway3, -28);
+        ctx.lineTo(40 + sway3, -27);
+        ctx.closePath(); ctx.fill();
+        /* hauling arm forward, low */
+        ctx.strokeStyle = pal.skin; ctx.lineWidth = 7; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(16, -36); ctx.lineTo(36, -22); ctx.stroke();
+        ctx.lineCap = 'butt';
+        /* spare chain coiled at the feet */
+        ctx.strokeStyle = 'rgba(168,180,204,0.8)'; ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.ellipse(-20, -3, 13, 4.6, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(-20, -6, 9, 3.4, 0, 0, Math.PI * 2); ctx.stroke();
+        break;
+      }
+      case 'unchained': {
+        /* no hem: raised coat, bare legs, broken chain links orbiting */
+        ctx.strokeStyle = pal.skin; ctx.lineWidth = 7; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-8, -16); ctx.lineTo(-11, 0); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(8, -16); ctx.lineTo(13, 0); ctx.stroke();
+        ctx.lineCap = 'butt';
+        cloakBody(ctx, pal, 23, 54, shape);
+        ctx.save(); ctx.translate(0, -64);
+        ctx.fillStyle = pal.skin;
+        ctx.beginPath(); ctx.arc(0, 0, 11.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(10,16,24,0.55)';
+        ctx.beginPath(); ctx.arc(0, -5, 11.5, Math.PI, Math.PI * 2); ctx.fill();
+        glowEyes(ctx, 11.5, '#9fd8e8');
+        ctx.restore();
+        /* snapped manacle on each wrist */
+        ctx.strokeStyle = '#a8b4cc'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(-30, -34, 7, 0.7, Math.PI * 1.85); ctx.stroke();
+        ctx.beginPath(); ctx.arc(30, -40, 7, Math.PI * 1.15, Math.PI * 2.3); ctx.stroke();
+        ctx.strokeStyle = pal.skin; ctx.lineWidth = 6.4; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-16, -46); ctx.lineTo(-29, -36); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(16, -48); ctx.lineTo(29, -42); ctx.stroke();
+        ctx.lineCap = 'butt';
+        /* broken links floating in a ring around the body */
+        for (i = 0; i < 6; i++) {
+          var la = i * Math.PI / 3 + (reducedMotion ? 0.4 : time * 0.7 + seed);
+          var lx2 = Math.cos(la) * 40, ly2 = -38 + Math.sin(la) * 30;
+          ctx.save();
+          ctx.translate(lx2, ly2);
+          ctx.rotate(la + Math.PI / 2);
+          ctx.strokeStyle = i % 2 ? '#9fd8e8' : '#a8b4cc';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 5.4, 8, 0, 0.5, Math.PI * 1.8);
+          ctx.stroke();
+          ctx.restore();
+        }
+        break;
+      }
+      case 'gravekeeper': {
+        /* shovel over one shoulder, tombstone strapped to the back */
+        /* tombstone back-piece, taller than the head */
+        ctx.fillStyle = '#5a6656';
+        ctx.beginPath();
+        ctx.moveTo(-34, -6); ctx.lineTo(-34, -72);
+        ctx.quadraticCurveTo(-34, -92, -19, -92);
+        ctx.quadraticCurveTo(-4, -92, -4, -72);
+        ctx.lineTo(-4, -6); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#b8c4a8'; ctx.lineWidth = 2.4; ctx.stroke();
+        ctx.strokeStyle = 'rgba(20,28,18,0.85)'; ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-19, -82); ctx.lineTo(-19, -58);
+        ctx.moveTo(-27, -74); ctx.lineTo(-11, -74);
+        ctx.stroke();
+        cloakBody(ctx, pal, 26, 50, shape);
+        ctx.save(); ctx.translate(4, -60); hoodHead(ctx, pal, 12, '#1a2418'); ctx.restore();
+        /* wide-brim hat */
+        ctx.fillStyle = '#24301f';
+        ctx.beginPath(); ctx.ellipse(4, -70, 22, 5.4, -0.06, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(-8, -70); ctx.quadraticCurveTo(4, -86, 16, -70);
+        ctx.closePath(); ctx.fill();
+        /* shovel: long shaft diagonal, blade high right */
+        ctx.strokeStyle = '#7a5a34'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(14, -8); ctx.lineTo(40, -74); ctx.stroke();
+        ctx.lineCap = 'butt';
+        ctx.save(); ctx.translate(44, -84); ctx.rotate(0.42);
+        var shg2 = ctx.createLinearGradient(-11, 0, 11, 0);
+        shg2.addColorStop(0, '#8a97a8'); shg2.addColorStop(0.5, '#c7d2e8');
+        shg2.addColorStop(1, '#6a7688');
+        ctx.fillStyle = shg2;
+        ctx.beginPath();
+        ctx.moveTo(-11, -14); ctx.lineTo(11, -14); ctx.lineTo(9, 6);
+        ctx.quadraticCurveTo(0, 16, -9, 6);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = 'rgba(20,26,36,0.6)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(0, 12); ctx.stroke();
+        ctx.restore();
+        /* lantern of grave-light at the hip */
+        ctx.fillStyle = 'rgba(184,255,190,0.85)';
+        ctx.beginPath(); ctx.arc(-30, -26, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#b8c4a8'; ctx.lineWidth = 2;
+        rr(ctx, -37, -36, 14, 19, 3); ctx.stroke();
+        break;
+      }
       default: {
-        cloakBody(ctx, pal, 26, 50);
+        cloakBody(ctx, pal, 26, 50, shape);
         ctx.save(); ctx.translate(0, -60); hoodHead(ctx, pal, 12); ctx.restore();
       }
     }
@@ -1410,7 +1787,8 @@
     var kind = kindOf(u);
     var side = sideOf(u);
     var boss = kind === 'bellkeeper';
-    var scale = boss ? 1.3 : (kind === 'brute' || kind === 'bulwark' ? 1.32 : 1.24);
+    var scale = boss ? 1.6 : (kind === 'brute' ? 1.45 :
+      (kind === 'bulwark' ? 1.3 : 1.24));
     var feetY = py + 38;
     var seed = hash(px, py) * 6.28;
     /* ground shadow */
@@ -1451,23 +1829,52 @@
       /* bouncing chevron */
       var cyOff = reducedMotion ? 0 : Math.sin(time * 5) * 4;
       ctx.fillStyle = C.amberHot;
+      var chevY = feetY - shapeOf(kind).top * shapeOf(kind).sy * scale - 16;
       ctx.beginPath();
-      ctx.moveTo(px - 11, py - 104 + cyOff);
-      ctx.lineTo(px + 11, py - 104 + cyOff);
-      ctx.lineTo(px, py - 90 + cyOff);
+      ctx.moveTo(px - 11, chevY + cyOff);
+      ctx.lineTo(px + 11, chevY + cyOff);
+      ctx.lineTo(px, chevY + 14 + cyOff);
       ctx.closePath(); ctx.fill();
     }
     ctx.save();
     ctx.translate(px, feetY);
-    ctx.scale(scale, scale);
-    if (actedOf(u) && side === 'hero') ctx.globalAlpha = 0.72;
+    var ov = ui && ui.overrides && ui.overrides[idOf(u)];
+    if (ov && ov.rot) ctx.rotate(ov.rot);
+    ctx.scale(scale * ((ov && ov.sx) || 1), scale * ((ov && ov.sy) || 1));
+    if (ov && ov.alpha != null) ctx.globalAlpha = ov.alpha;
+    else if (actedOf(u) && side === 'hero') ctx.globalAlpha = 0.72;
     var flash = ui && ui.flash && ui.flash[idOf(u)] && ui.flash[idOf(u)] > time;
     drawFigure(ctx, kind, time, seed);
     if (flash) {
-      ctx.globalCompositeOperation = 'source-atop';
-      ctx.fillStyle = 'rgba(255,255,255,0.75)';
-      ctx.fillRect(-70, -130, 140, 134);
-      ctx.globalCompositeOperation = 'source-over';
+      /* white silhouette of the figure itself (offscreen + source-in),
+         never a source-atop wash over the whole tile block */
+      if (typeof document !== 'undefined' && document.createElement) {
+        if (!flashCanvas) {
+          flashCanvas = document.createElement('canvas');
+          flashCanvas.width = 220; flashCanvas.height = 300;
+        }
+        var fc = flashCanvas.getContext('2d');
+        fc.clearRect(0, 0, 220, 300);
+        fc.save();
+        fc.translate(110, 282);
+        drawFigure(fc, kind, time, seed);
+        fc.restore();
+        fc.globalCompositeOperation = 'source-in';
+        fc.fillStyle = '#ffffff';
+        fc.fillRect(0, 0, 220, 300);
+        fc.globalCompositeOperation = 'source-over';
+        ctx.save();
+        ctx.globalAlpha = 0.72;
+        ctx.drawImage(flashCanvas, -110, -282);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.shadowColor = '#ffffff';
+        ctx.shadowBlur = 16;
+        ctx.globalAlpha = 0.65;
+        drawFigure(ctx, kind, time, seed);
+        ctx.restore();
+      }
     }
     ctx.restore();
     ctx.globalAlpha = 1;
@@ -1618,10 +2025,24 @@
     }
   }
 
+  function enemyNumbers(state) {
+    var map = {}, n = 0;
+    intentsOf(state).forEach(function (it) {
+      var id = it.enemyId || it.unitId || it.actorId;
+      if (id != null && map[id] == null) map[id] = ++n;
+    });
+    units(state).forEach(function (u) {
+      if (sideOf(u) === 'enemy' && alive(u) && map[idOf(u)] == null) {
+        map[idOf(u)] = ++n;
+      }
+    });
+    return map;
+  }
   function drawIntents(ctx, state, time, ui, layer) {
     var intents = intentsOf(state);
     var byId = {};
     units(state).forEach(function (u) { byId[idOf(u)] = u; });
+    var eNums = enemyNumbers(state);
     intents.forEach(function (it, idx) {
       var src = byId[it.enemyId || it.unitId || it.actorId];
       if (!src || !alive(src)) return;
@@ -1646,7 +2067,9 @@
           ctx.beginPath(); ctx.arc(c.x, c.y + 26, 4.4, 0, Math.PI * 2); ctx.fill();
         });
       }
-      if (it.type && it.type !== 'attack') return;
+      var isPull = String(it.type || '').toLowerCase().indexOf('pull') >= 0 ||
+        it.pull != null || kindOf(src) === 'chainhook';
+      if (it.type && it.type !== 'attack' && !isPull) return;
       if (it.cancelled) return;
       if (isAoe) {
         /* telegraphed blast cross */
@@ -1661,7 +2084,7 @@
           ctx.strokeRect(BX + tx * TILE + 3, BY + ty * TILE + 3, TILE - 6, TILE - 6);
         });
       }
-      var num = idx + 1;
+      var num = eNums[idOf(src)] || (idx + 1);
       var mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 - 48 - (idx % 3) * 10;
       if (layer === 'badges') {
         /* badge-only pass, drawn over units below */
@@ -1694,40 +2117,48 @@
       ctx.lineTo(b.x + Math.cos(ang + 2.62) * 23, b.y - 38 + Math.sin(ang + 2.62) * 23);
       ctx.lineTo(b.x + Math.cos(ang - 2.62) * 23, b.y - 38 + Math.sin(ang - 2.62) * 23);
       ctx.closePath(); ctx.fill(); ctx.stroke();
-      /* source chip on the enemy's shoulder: E# matches its DMG pill
-         and the forecast legend (E1, E2, ... = enemy number) */
+      /* source marker at the feet: red ring + E# badge. The number
+         matches the midpoint chip, the top-bar E# chip and the
+         forecast legend (E1, E2, ... = enemy number). */
+      ctx.strokeStyle = 'rgba(255,59,87,0.95)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(a.x, a.y + 40, 40, 13, 0, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.fillStyle = '#8f0f3d';
-      rr(ctx, a.x - 54, a.y - 76, 32, 22, 11); ctx.fill();
+      ctx.beginPath(); ctx.arc(a.x - 40, a.y + 40, 13, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = '#ffd7ea'; ctx.lineWidth = 2; ctx.stroke();
-      text(ctx, 'E' + num, a.x - 38, a.y - 64.6, '900 13px ' + SANS, '#ffffff', 'center');
-      /* damage badge: "E# · N DMG" pill, offset off the arrow line and
-         clamped inside the board so it never sits on a unit. Chips
-         targeting one hero sum to that hero's forecast IN value. */
-      if (dmg != null) {
+      text(ctx, 'E' + num, a.x - 40, a.y + 40.6, '900 12px ' + SANS, '#ffffff', 'center');
+      /* one decision pill at the arrow midpoint: "E1 \u00b7 9" (the DMG
+         word is dropped; chips on one hero sum to forecast IN).
+         Chainhook shows its pull instead: "E2 \u00b7 PULL 1". */
+      var contrib = null;
+      ((ui && ui.forecastPerEnemy) || []).forEach(function (pe) {
+        if (pe.enemyId === idOf(src)) contrib = pe;
+      });
+      var chipDmg = contrib ? (contrib.total != null ? contrib.total
+        : (contrib.dmg || 0) + (contrib.bellDmg || 0)) : dmg;
+      var chipText = isPull
+        ? 'E' + num + ' \u00b7 ' + (chipDmg != null ? chipDmg + ' ' : '') +
+          'PULL ' + (typeof it.pull === 'number' ? it.pull : 1)
+        : (chipDmg != null ? 'E' + num + ' \u00b7 ' + chipDmg : null);
+      if (chipText) {
         var qx = 0.25 * a.x + 0.5 * mx + 0.25 * b.x;
         var qy = 0.25 * (a.y - 34) + 0.5 * my + 0.25 * (b.y - 38);
-        var dxn = b.x - a.x, dyn = b.y - a.y;
-        var dlen = Math.sqrt(dxn * dxn + dyn * dyn) || 1;
-        /* perpendicular, pointing away from board centre */
-        var pxn = -dyn / dlen, pyn = dxn / dlen;
-        if ((qx + pxn * 30 - 434) * pxn + (qy + pyn * 30 - 372) * pyn < 0) {
-          pxn = -pxn; pyn = -pyn;
-        }
-        var chipLabel = 'E' + num + ' \u00b7 ' + dmg + ' DMG';
-        ctx.font = '900 15px ' + SANS;
-        var chipW2 = ctx.measureText(chipLabel).width + 24;
-        qx = clamp(qx + pxn * 34, BX + chipW2 / 2 + 4,
-          BX + COLS * TILE - chipW2 / 2 - 4);
-        qy = clamp(qy + pyn * 34, BY + 22, BY + ROWS * TILE - 22);
+        var chipLabel = chipText;
+        ctx.font = '900 16px ' + SANS;
+        var chipW2 = ctx.measureText(chipLabel).width + 26;
+        qx = clamp(qx, BX + chipW2 / 2 + 4, BX + COLS * TILE - chipW2 / 2 - 4);
+        qy = clamp(qy, BY + 22, BY + ROWS * TILE - 22);
         ctx.save();
         ctx.shadowColor = 'rgba(255,46,136,0.75)';
         ctx.shadowBlur = 10;
         ctx.fillStyle = '#8f0f3d';
-        rr(ctx, qx - chipW2 / 2, qy - 15, chipW2, 30, 15); ctx.fill();
+        rr(ctx, qx - chipW2 / 2, qy - 16, chipW2, 32, 16); ctx.fill();
         ctx.restore();
         ctx.strokeStyle = '#ffd7ea'; ctx.lineWidth = 2.2;
-        rr(ctx, qx - chipW2 / 2, qy - 15, chipW2, 30, 15); ctx.stroke();
-        text(ctx, chipLabel, qx, qy + 1, '900 15px ' + SANS, '#ffffff', 'center');
+        rr(ctx, qx - chipW2 / 2, qy - 16, chipW2, 32, 16); ctx.stroke();
+        text(ctx, chipLabel, qx, qy + 1, '900 16px ' + SANS, '#ffffff', 'center');
       }
     });
   }
@@ -1739,6 +2170,7 @@
       ui.mouse.y >= y && ui.mouse.y <= y + h;
     var disabled = !!opts.disabled;
     var primary = !!opts.primary;
+    var outline = !!opts.outline && !disabled;
     ctx.save();
     if (primary && !disabled) {
       ctx.shadowColor = 'rgba(255,176,46,0.55)';
@@ -1747,17 +2179,19 @@
     var g = ctx.createLinearGradient(x, y, x, y + h);
     if (disabled) { g.addColorStop(0, '#232b3e'); g.addColorStop(1, '#171e2e'); }
     else if (primary) { g.addColorStop(0, hover ? '#ffc44d' : '#ffb02e'); g.addColorStop(1, '#e07f12'); }
+    else if (outline) { g.addColorStop(0, '#241a08'); g.addColorStop(1, '#171106'); }
     else if (opts.armed) { g.addColorStop(0, '#7a2c14'); g.addColorStop(1, '#571c0c'); }
     else { g.addColorStop(0, hover ? '#2c3852' : '#232d42'); g.addColorStop(1, '#171f31'); }
     ctx.fillStyle = g;
     rr(ctx, x, y, w, h, opts.radius || 10); ctx.fill();
     ctx.shadowBlur = 0;
     ctx.strokeStyle = disabled ? '#2c3852'
-      : (primary ? '#ffe1a1' : (opts.armed ? C.amberHot : '#46587c'));
-    ctx.lineWidth = opts.armed || primary ? 2.6 : 1.8;
+      : (primary ? '#ffe1a1' : (outline ? C.amber
+        : (opts.armed ? C.amberHot : '#46587c')));
+    ctx.lineWidth = opts.armed || primary || outline ? 2.6 : 1.8;
     rr(ctx, x, y, w, h, opts.radius || 10); ctx.stroke();
     ctx.restore();
-    var color = disabled ? C.faint : (primary ? '#2a1a04' : C.text);
+    var color = disabled ? C.faint : (primary ? '#2a1a04' : (outline ? C.amberHot : C.text));
     var labelSize = opts.fontSize || 19;
     ctx.font = '900 ' + labelSize + 'px ' + SANS;
     while (labelSize > 11 && ctx.measureText(label).width > w - (opts.key ? 58 : 18)) {
@@ -1792,7 +2226,7 @@
           y + (subLines.length > 1
             ? (compact ? 24 + li * 11 : 29 + li * 13) : h / 2 + 13),
           subFont,
-          primary ? '#5c3a08' : C.dim, 'center');
+          primary ? '#5c3a08' : (outline ? 'rgba(255,209,102,0.75)' : C.dim), 'center');
       });
     } else {
       text(ctx, label, textCx, y + h / 2 + 1,
@@ -1832,52 +2266,62 @@
     if (ui.mapName) {
       text(ctx, ui.mapName, 196, 24, '700 14.5px ' + SANS, C.dim, 'left');
     }
-    /* turn-order strip: heroes then enemies by speed */
+    /* turn-order strip: heroes as big avatar chips, enemies as E#
+       number chips matching intent chips / forecast legend */
     var order = units(state).filter(alive).slice().sort(function (a, b) {
       var sa = sideOf(a) === 'hero' ? 0 : 1;
       var sb = sideOf(b) === 'hero' ? 0 : 1;
       if (sa !== sb) return sa - sb;
       return (b.speed || b.move || 0) - (a.speed || a.move || 0);
     });
-    var chipW = 38, totalW = order.length * (chipW + 5);
+    var eNums = enemyNumbers(state);
+    function chipWOf(u) { return sideOf(u) === 'hero' ? 48 : 36; }
+    var totalW = 0;
+    order.forEach(function (u) { totalW += chipWOf(u) + 5; });
     ctx.font = '700 14.5px ' + SANS;
     var mapNameW = ui.mapName ? ctx.measureText(ui.mapName).width : 0;
     var sx = Math.max(640 - totalW / 2 + 60, 196 + mapNameW + 92);
     sx = Math.min(sx, 1128 - totalW);
     text(ctx, 'TURN ORDER', sx - 8, 24, '800 10.5px ' + SANS, C.faint, 'right');
+    var chipX = sx;
     order.forEach(function (u, i) {
-      var x = sx + i * (chipW + 5);
       var hero = sideOf(u) === 'hero';
+      var chipW = chipWOf(u);
+      var x = chipX;
+      chipX += chipW + 5;
       var dimmed = hero && actedOf(u);
       ctx.globalAlpha = dimmed ? 0.38 : 1;
       ctx.fillStyle = hero ? 'rgba(18,84,104,0.98)' : 'rgba(96,14,36,0.98)';
-      rr(ctx, x, 6, chipW, 34, 7); ctx.fill();
+      rr(ctx, x, 5, chipW, 36, 7); ctx.fill();
       ctx.strokeStyle = ui.selectedId === idOf(u) ? C.amberHot
         : (hero ? (HERO_COLORS[kindOf(u)] || C.cyan) : '#ff5c7a');
       ctx.lineWidth = ui.selectedId === idOf(u) ? 3 : 2.2;
-      rr(ctx, x, 6, chipW, 34, 7); ctx.stroke();
-      ctx.save();
-      ctx.beginPath(); rr(ctx, x, 6, chipW, 34, 7); ctx.clip();
-      ctx.translate(x + chipW / 2, 42);
-      ctx.scale(0.46, 0.46);
-      drawFigure(ctx, kindOf(u), view.time, i * 1.3);
-      ctx.restore();
-      /* side coding: bright top bar + up-triangle = hero,
-         red bottom bar + down-triangle = enemy */
-      ctx.fillStyle = hero ? (HERO_COLORS[kindOf(u)] || C.cyan) : '#ff5c7a';
-      if (hero) ctx.fillRect(x + 3, 6, chipW - 6, 4);
-      else ctx.fillRect(x + 3, 36, chipW - 6, 4);
-      ctx.beginPath();
+      rr(ctx, x, 5, chipW, 36, 7); ctx.stroke();
       if (hero) {
-        ctx.moveTo(x + chipW / 2, 1.5);
-        ctx.lineTo(x + chipW / 2 + 7, 9.5);
-        ctx.lineTo(x + chipW / 2 - 7, 9.5);
+        ctx.save();
+        ctx.beginPath(); rr(ctx, x, 5, chipW, 36, 7); ctx.clip();
+        ctx.translate(x + chipW / 2, 44);
+        ctx.scale(0.5, 0.5);
+        drawFigure(ctx, kindOf(u), view.time, i * 1.3);
+        ctx.restore();
+        ctx.fillStyle = HERO_COLORS[kindOf(u)] || C.cyan;
+        ctx.fillRect(x + 3, 5, chipW - 6, 4);
+        ctx.beginPath();
+        ctx.moveTo(x + chipW / 2, 0.5);
+        ctx.lineTo(x + chipW / 2 + 7, 8.5);
+        ctx.lineTo(x + chipW / 2 - 7, 8.5);
+        ctx.closePath(); ctx.fill();
       } else {
-        ctx.moveTo(x + chipW / 2, 44.5);
-        ctx.lineTo(x + chipW / 2 + 7, 36.5);
-        ctx.lineTo(x + chipW / 2 - 7, 36.5);
+        text(ctx, 'E' + (eNums[idOf(u)] || '?'), x + chipW / 2, 23.6,
+          '900 16px ' + SANS, '#ffffff', 'center');
+        ctx.fillStyle = '#ff5c7a';
+        ctx.fillRect(x + 3, 37, chipW - 6, 4);
+        ctx.beginPath();
+        ctx.moveTo(x + chipW / 2, 45.5);
+        ctx.lineTo(x + chipW / 2 + 7, 37.5);
+        ctx.lineTo(x + chipW / 2 - 7, 37.5);
+        ctx.closePath(); ctx.fill();
       }
-      ctx.closePath(); ctx.fill();
       ctx.globalAlpha = 1;
     });
     button(ctx, ui, 'mute', 1136, 7, 56, 32, ui.muted ? 'MUTED' : 'SOUND',
@@ -1916,7 +2360,7 @@
     units(state).forEach(function (u) {
       if (kindOf(u) === 'bellkeeper' && alive(u)) boss = u;
     });
-    var headH = boss ? 132 : 96;
+    var headH = boss ? 118 : 78;
     /* header: round + objective (+ boss HP bar with TOLL ticks) */
     panelBox(ctx, x, BY, w, headH, null);
     var round = state && (state.round != null ? state.round : state.turn);
@@ -1928,21 +2372,28 @@
     rr(ctx, x + w - 148, BY + 9, 132, 30, 8); ctx.fill();
     text(ctx, phaseLabel, x + w - 82, BY + 24.6, '900 14px ' + SANS,
       phase === 'enemy' ? '#ff8fa5' : C.amberHot, 'center');
+    /* objective: exactly one line, font shrinks to fit */
     var objective = ui.objectiveText || 'Rout the horde.';
-    wrap(ctx, objective, x + 16, BY + 50, w - 32, 17,
-      '700 14px ' + SANS, C.dim, 'left', boss ? 2 : 3);
+    var objSize = 14;
+    ctx.font = '700 ' + objSize + 'px ' + SANS;
+    while (objSize > 10.5 && ctx.measureText(objective).width > w - 32) {
+      objSize -= 0.5;
+      ctx.font = '700 ' + objSize + 'px ' + SANS;
+    }
+    text(ctx, objective, x + 16, BY + 54, '700 ' + objSize + 'px ' + SANS,
+      C.dim, 'left');
     if (boss) {
       var bhp = hpOf(boss), bmax = maxHpOf(boss);
-      var bbx = x + 16, bbw = w - 32, bby = BY + 94;
-      text(ctx, 'THE BELLKEEPER', bbx, BY + 84, '900 12.5px ' + SANS, C.gold, 'left');
+      var bbx = x + 16, bbw = w - 32, bby = BY + 82;
+      text(ctx, 'THE BELLKEEPER', bbx, BY + 72, '900 12.5px ' + SANS, C.gold, 'left');
       var nextToll = bhp > bmax * 0.66
         ? 'next toll at 66% (' + Math.round(bmax * 0.66) + ' HP)'
         : (bhp > bmax * 0.33
           ? 'next toll at 33% (' + Math.round(bmax * 0.33) + ' HP)'
           : 'both tolls rung');
-      text(ctx, nextToll, bbx + bbw / 2 + 18, BY + 84,
+      text(ctx, nextToll, bbx + bbw / 2 + 18, BY + 72,
         '800 11.5px ' + SANS, C.amberHot, 'center');
-      text(ctx, bhp + ' / ' + bmax + ' HP', bbx + bbw, BY + 84,
+      text(ctx, bhp + ' / ' + bmax + ' HP', bbx + bbw, BY + 72,
         '900 13px ' + SANS, C.text, 'right');
       ctx.fillStyle = 'rgba(5,7,12,0.88)';
       rr(ctx, bbx - 2, bby - 2, bbw + 4, 20, 5); ctx.fill();
@@ -1972,33 +2423,27 @@
       var u = row.unit;
       var ry = fy + (boss ? 38 : 40) + i * (boss ? 26 : 28);
       var net = row.net != null ? row.net : Math.max(0, row.incoming - row.block);
-      var lethal = (row.lethal || net >= hpOf(u)) && hpOf(u) > 0;
+      /* lethal comes from logic only: net >= hp is wrong when a relic
+         (Second Wind) or sequencing saves the hero */
+      var lethal = !!row.lethal && hpOf(u) > 0;
       ctx.fillStyle = HERO_COLORS[kindOf(u)] || C.amber;
       ctx.beginPath(); ctx.arc(x + 24, ry, 7, 0, Math.PI * 2); ctx.fill();
       text(ctx, nameOf(u), x + 40, ry, '800 15px ' + SANS,
         alive(u) ? C.text : C.faint, 'left');
-      /* hp mini bar */
-      var barX = x + 128, barW = 86;
-      ctx.fillStyle = 'rgba(5,7,12,0.85)';
-      rr(ctx, barX, ry - 6, barW, 12, 4); ctx.fill();
-      var frac = clamp(hpOf(u) / maxHpOf(u), 0, 1);
-      ctx.fillStyle = frac > 0.5 ? '#4ade80' : (frac > 0.25 ? '#ffb02e' : '#ff3b57');
-      if (frac > 0) { rr(ctx, barX, ry - 6, barW * frac, 12, 4); ctx.fill(); }
-      text(ctx, hpOf(u) + '/' + maxHpOf(u), barX + barW / 2, ry + 0.6,
-        '900 11px ' + SANS, '#ffffff', 'center');
-      text(ctx, 'IN ' + row.incoming, x + 262, ry, '900 16px ' + SANS,
-        row.incoming > 0 ? '#ff5c7a' : C.faint, 'right');
-      text(ctx, 'vs', x + 282, ry, '700 12px ' + SANS, C.faint, 'center');
-      text(ctx, 'BLK ' + row.block, x + 338, ry, '900 16px ' + SANS,
-        row.block > 0 ? '#7dd3fc' : C.faint, 'right');
+      text(ctx, hpOf(u) + '/' + maxHpOf(u) + ' HP', x + 150, ry,
+        '700 11.5px ' + SANS, C.faint, 'left');
+      text(ctx, 'IN ' + row.incoming + ' \u00b7 BLK ' + row.block, x + 292, ry,
+        '700 12px ' + SANS, C.faint, 'right');
       if (lethal) {
         ctx.fillStyle = C.red;
-        rr(ctx, x + w - 52, ry - 11, 42, 22, 6); ctx.fill();
-        text(ctx, 'DIES', x + w - 31, ry + 0.6, '900 12px ' + SANS, '#fff', 'center');
+        rr(ctx, x + w - 62, ry - 12, 50, 24, 7); ctx.fill();
+        text(ctx, 'DIES', x + w - 37, ry + 0.6, '900 13px ' + SANS, '#fff', 'center');
       } else if (net > 0) {
-        text(ctx, '-' + net, x + w - 16, ry, '900 16px ' + SANS, C.red, 'right');
+        text(ctx, '-' + net, x + w - 14, ry, '900 23px ' + SANS, C.red, 'right');
       } else if (row.incoming > 0) {
-        text(ctx, 'SAFE', x + w - 16, ry, '900 12.5px ' + SANS, C.green, 'right');
+        text(ctx, '0', x + w - 14, ry, '900 15px ' + SANS, C.green, 'right');
+      } else {
+        text(ctx, '\u2014', x + w - 14, ry, '900 16px ' + SANS, C.faint, 'right');
       }
     });
 
@@ -2007,53 +2452,75 @@
 
     /* selected unit card / roster */
     var sy = fy + fcH + 7;
-    var selH = boss ? 236 : 262;
+    var selH = boss ? 264 : 282;
     var sel = null;
     units(state).forEach(function (u) { if (idOf(u) === ui.selectedId) sel = u; });
     panelBox(ctx, x, sy, w, selH, sel ? 'SELECTED' : 'YOUR PARTY');
     if (sel) {
       var kind = kindOf(sel);
       ctx.save();
-      ctx.beginPath(); rr(ctx, x + 14, sy + 38, 86, 88, 10); ctx.clip();
-      var pg = ctx.createLinearGradient(x, sy + 40, x, sy + 144);
+      ctx.beginPath(); rr(ctx, x + 14, sy + 36, 78, 76, 10); ctx.clip();
+      var pg = ctx.createLinearGradient(x, sy + 36, x, sy + 112);
       pg.addColorStop(0, '#232d42'); pg.addColorStop(1, '#101625');
       ctx.fillStyle = pg;
-      ctx.fillRect(x + 14, sy + 38, 86, 88);
-      ctx.translate(x + 57, sy + 122);
-      ctx.scale(0.95, 0.95);
+      ctx.fillRect(x + 14, sy + 36, 78, 76);
+      ctx.translate(x + 53, sy + 110);
+      var pScale = figureFit(kind, 72, 0.95);
+      ctx.scale(pScale, pScale);
       drawFigure(ctx, kind, view.time, 2.2);
       ctx.restore();
       ctx.strokeStyle = HERO_COLORS[kind] || '#46587c';
       ctx.lineWidth = 2;
-      rr(ctx, x + 14, sy + 38, 86, 88, 10); ctx.stroke();
-      text(ctx, nameOf(sel), x + 114, sy + 52, '900 25px ' + SERIF, C.text, 'left');
+      rr(ctx, x + 14, sy + 36, 78, 76, 10); ctx.stroke();
+      text(ctx, nameOf(sel), x + 106, sy + 50, '900 25px ' + SERIF, C.text, 'left');
       var sub = (KIND_LABEL[kind] || kind) +
-        (ui.selectedSigil ? '  ·  ' + ui.selectedSigil + ' sigil' : '');
-      text(ctx, sub, x + 114, sy + 76, '700 13.5px ' + SANS,
+        (ui.selectedSigil ? '  \u00b7  ' + ui.selectedSigil + ' sigil' : '');
+      text(ctx, sub, x + 106, sy + 73, '700 13.5px ' + SANS,
         HERO_COLORS[kind] || C.dim, 'left');
       var stats = ui.selectedStats || '';
       stats.split('\n').slice(0, 2).forEach(function (line, li) {
-        text(ctx, line, x + 114, sy + 96 + li * 19,
+        text(ctx, line, x + 106, sy + 92 + li * 18,
           '600 13.5px ' + SANS, C.dim, 'left');
       });
+      /* passive: up to 2 full lines, never hard-truncated to one */
+      var passiveLines = 0;
       if (ui.selectedPassive) {
-        wrap(ctx, ui.selectedPassive, x + 16, sy + 138, w - 32, 17,
-          'italic 600 13px ' + SANS, '#c9d4ea', 'left', 1);
+        /* shrink the font until the whole passive fits in 2 lines */
+        var pSize = 12.5, pWords = String(ui.selectedPassive).split(/\s+/);
+        function pLineCount(size) {
+          ctx.font = 'italic 600 ' + size + 'px ' + SANS;
+          var lines = 1, cur = '';
+          pWords.forEach(function (word) {
+            var trial = cur ? cur + ' ' + word : word;
+            if (ctx.measureText(trial).width > w - 32 && cur) {
+              lines++; cur = word;
+            } else cur = trial;
+          });
+          return lines;
+        }
+        while (pSize > 9.5 && pLineCount(pSize) > 2) pSize -= 0.5;
+        passiveLines = wrap(ctx, ui.selectedPassive, x + 16, sy + 124,
+          w - 32, 16, 'italic 600 ' + pSize + 'px ' + SANS, '#c9d4ea',
+          'left', 2);
       }
-      /* action buttons 2x2 */
-      var actions = ui.actions || [];
-      actions.slice(0, 4).forEach(function (act, i) {
-        var bw = (w - 42) / 2, bh = boss ? 42 : 50;
-        var bx = x + 14 + (i % 2) * (bw + 14);
-        var by = sy + (boss ? 146 : 148) + Math.floor(i / 2) * (bh + 6);
+      /* action buttons: up to 5 (basic + 3 skills + Wait) in 2+2+1;
+         the last row is full width so Wait is never squeezed */
+      var actions = (ui.actions || []).slice(0, 5);
+      var actTop = sy + 116 + Math.max(1, passiveLines) * 16 + 6;
+      var bh = boss ? 33 : 37;
+      actions.forEach(function (act, i) {
+        var lastRow = i >= 4;
+        var bw = lastRow ? (w - 28) : (w - 42) / 2;
+        var bx = lastRow ? x + 14 : x + 14 + (i % 2) * (bw + 14);
+        var by = actTop + Math.floor(i / 2) * (bh + 5);
         var label = act.label + (act.cdLeft > 0 ? '  (' + act.cdLeft + ')' : '');
         button(ctx, ui, 'action:' + act.id, bx, by, bw, bh, label, {
-          fontSize: 15.5, sub: act.sub || null, key: String(i + 1),
+          fontSize: 15, sub: act.sub || null, key: String(i + 1),
           disabled: !!act.disabled, armed: ui.armedAction === act.id, radius: 9
         });
       });
       if (!actions.length) {
-        text(ctx, 'No actions available.', x + w / 2, sy + 200,
+        text(ctx, 'No actions available.', x + w / 2, sy + 190,
           '700 15px ' + SANS, C.faint, 'center');
       }
     } else {
@@ -2065,7 +2532,8 @@
         ctx.fillStyle = '#1c2436';
         ctx.fillRect(x + 14, ry - 20, 44, 40);
         ctx.translate(x + 36, ry + 18);
-        ctx.scale(0.46, 0.46);
+        var rScale = figureFit(kindOf(u), 38, 0.46);
+        ctx.scale(rScale, rScale);
         drawFigure(ctx, kindOf(u), view.time, i);
         ctx.restore();
         text(ctx, nameOf(u), x + 68, ry - 7, '800 16px ' + SANS, C.text, 'left');
@@ -2078,11 +2546,17 @@
         'italic 600 13.5px ' + SANS, C.faint, 'left');
     }
 
-    /* end turn + menu row */
+    /* end turn + menu row. Amber outline while any hero can still act;
+       solid + glowing only once the whole party is done. */
     var ey = sy + selH + 7;
+    var canAct = units(state).filter(function (u) {
+      return sideOf(u) === 'hero' && alive(u) && !actedOf(u);
+    }).length;
     button(ctx, ui, 'endturn', x, ey, w, 60, 'END TURN', {
-      primary: true, fontSize: 30, key: 'E',
-      sub: ui.endTurnSub || 'Enemies then act on their intents',
+      primary: canAct === 0, outline: canAct > 0, fontSize: 30, key: 'E',
+      sub: ui.endTurnSub || (canAct > 0
+        ? canAct + (canAct === 1 ? ' hero' : ' heroes') + ' can still act'
+        : 'Enemies then act on their intents'),
       disabled: !!ui.inputLocked
     });
     button(ctx, ui, 'menu', x, ey + 67, 124, 34, 'MENU', { fontSize: 14 });
@@ -2247,7 +2721,7 @@
     for (y = 0; y < ROWS; y++) {
       for (x = 0; x < COLS; x++) drawTile(ctx, state, x, y, time);
     }
-    sigilsOf(state).forEach(function (s) { drawSigil(ctx, s, time); });
+    sigilsOf(state).forEach(function (s) { drawSigil(ctx, s, time, ui); });
     ((state && state.pendingSpawns) || []).forEach(function (p) {
       var c = tileCenter(p.x, p.y);
       var sp = reducedMotion ? 0.85 : 0.6 + 0.4 * Math.sin(time * 5 + p.x);
@@ -2296,7 +2770,9 @@
           '900 12.5px ' + SANS, C.amberHot, 'center');
       }
     }
-    sigilsOf(state).forEach(function (sg) { drawSigilLabel(ctx, sg); });
+    sigilsOf(state).forEach(function (sg) {
+      if (sigilLabelVisible(sg, ui)) drawSigilLabel(ctx, sg);
+    });
     drawIntents(ctx, state, time, ui, 'badges');
     drawLethalChips(ctx, view);
     drawLedgerMini(ctx, view);
@@ -2326,7 +2802,7 @@
     ctx.restore();
     text(ctx, 'Paint sigils.  Bait the horde.  Ring them dead.',
       640, 366, 'italic 700 24px ' + SERIF, '#d8e2f2', 'center');
-    text(ctx, 'A turn-based tactics run in nine battles — every enemy shows its intent. ' +
+    text(ctx, 'A turn-based tactics run in twelve battles — every enemy shows its intent. ' +
       'Push them through your sigils and chain the blast.',
       640, 402, '600 15.5px ' + SANS, C.dim, 'center');
     var by = 438;
@@ -2336,7 +2812,7 @@
       by += 76;
     }
     button(ctx, ui, 'newrun', 490, by, 300, 62, ui.hasSave ? 'NEW RUN' : 'BEGIN THE RUN',
-      { primary: !ui.hasSave, fontSize: 24, sub: 'Four heroes · nine battles · one bell' });
+      { primary: !ui.hasSave, fontSize: 24, sub: 'Four heroes · twelve battles · one bell' });
     by += 76;
     button(ctx, ui, 'howto', 490, by, 300, 52, 'HOW TO PLAY', { fontSize: 19 });
     /* hero lineup */
@@ -2359,31 +2835,36 @@
 
   /* ---------- campaign map ---------- */
   var MAP_NODES = [
-    { x: 185, y: 440 }, { x: 318, y: 244 }, { x: 458, y: 440 },
-    { x: 638, y: 244 }, { x: 732, y: 440 }, { x: 832, y: 244 },
-    { x: 980, y: 440 }, { x: 1046, y: 244 }, { x: 1142, y: 438 }
+    { x: 128, y: 432 }, { x: 218, y: 288 }, { x: 308, y: 432 },
+    { x: 392, y: 288 },
+    { x: 512, y: 432 }, { x: 602, y: 288 }, { x: 692, y: 432 },
+    { x: 776, y: 288 },
+    { x: 896, y: 432 }, { x: 986, y: 288 }, { x: 1076, y: 432 },
+    { x: 1158, y: 292 }
   ];
   var MAP_NAMES = [
     'Ashen Steps', 'Cinder Yard', 'The Low Bell', 'Frost Hollow',
     'Ember Causeway', 'Hexers\u2019 Roost', 'The Long Wall',
-    'Mortar Fields', 'The Bellkeeper'
+    'Mortar Fields', 'The Chainyard', 'Graves\u2019 Toll',
+    'The Vigil Stair', 'The Bellkeeper'
   ];
   var MAP_OBJECTIVES = [
-    'Rout', 'Rout', 'Defend the bell', 'Survive', 'Reach the gate',
-    'Rout', 'Defend the bell', 'Survive', 'Slay the Bellkeeper'
+    'Rout', 'Rout', 'Defend the bell', 'Survive',
+    'Reach the gate', 'Rout', 'Defend the bell', 'Survive',
+    'Rout', 'Survive', 'Defend the bell', 'Slay the Bellkeeper'
   ];
   function drawMap(ctx, view) {
     var ui = view.ui, time = view.time;
     text(ctx, 'THE TOLLING ROAD', 640, 66, '900 46px ' + SERIF, C.text, 'center');
-    text(ctx, 'Nine battles. The road only tolls forward.',
+    text(ctx, 'Twelve battles. The road only tolls forward.',
       640, 104, 'italic 700 18px ' + SERIF, C.dim, 'center');
     /* act bands */
     var acts = [
-      { label: 'ACT I — THE ASHES', x0: 80, x1: 545, foot: 'BATTLES 1-3',
+      { label: 'ACT I — THE ASHES', x0: 60, x1: 432, foot: 'BATTLES 1-4',
         flavor: 'Ash on the steps. Learn the sigils.' },
-      { label: 'ACT II — THE HOLLOW', x0: 555, x1: 905, foot: 'BATTLES 4-6',
+      { label: 'ACT II — THE HOLLOW', x0: 444, x1: 816, foot: 'BATTLES 5-8',
         flavor: 'The hollow rings back. Hold your ground.' },
-      { label: 'ACT III — THE TOLL', x0: 915, x1: 1210, foot: 'BATTLES 7-9',
+      { label: 'ACT III — THE TOLL', x0: 828, x1: 1220, foot: 'BATTLES 9-12',
         flavor: 'Every bell you saved now tolls for you.' }
     ];
     acts.forEach(function (a, ai) {
@@ -2473,7 +2954,7 @@
       var isCleared = cleared.indexOf(i) >= 0 || i < current;
       var isCurrent = i === current;
       var locked = i > current;
-      var r = i === 8 ? 46 : 36;
+      var r = i === 11 ? 36 : 30;
       if (isCurrent) {
         var pulse = reducedMotion ? 0.8 : 0.55 + 0.45 * Math.sin(time * 4.4);
         ctx.strokeStyle = 'rgba(255,210,62,' + pulse + ')';
@@ -2489,8 +2970,8 @@
       ctx.strokeStyle = isCurrent ? '#fff3c4' : (isCleared ? '#4ade80' : '#46587c');
       ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.stroke();
-      if (i === 8) {
-        drawBell(ctx, n.x, n.y + 6, 0.62, time);
+      if (i === 11) {
+        drawBell(ctx, n.x, n.y + 5, 0.52, time);
       } else if (isCleared) {
         ctx.strokeStyle = '#d9ffe2';
         ctx.lineWidth = 6;
@@ -2502,7 +2983,7 @@
         ctx.stroke();
         ctx.lineCap = 'butt';
       } else {
-        text(ctx, String(i + 1), n.x, n.y + 2, '900 30px ' + SANS,
+        text(ctx, String(i + 1), n.x, n.y + 2, '900 24px ' + SANS,
           isCurrent ? '#2a1a04' : C.faint, 'center');
       }
       var name = (ui.mapNames && ui.mapNames[i]) || MAP_NAMES[i];
@@ -2527,18 +3008,23 @@
         text(ctx, str, lx, cyp + 0.6, font, color, 'center');
       }
       var preview = (ui.mapPreviews && ui.mapPreviews[i]) || null;
-      var objLabel = i === 8 ? 'Slay him \u00b7 Tolls 66/33%'
+      var objLabel = i === 11 ? 'Slay him \u00b7 Tolls 66/33%'
         : (preview && preview.detail
           ? obj + ' \u00b7 ' + preview.detail : obj);
-      labelPill(name, n.x, n.y + r + 17, '800 15px ' + SANS,
-        locked ? C.faint : C.text, 190);
-      labelPill(objLabel, n.x, n.y + r + 39, '700 12px ' + SANS,
-        isCurrent ? C.amberHot : C.dim, 190);
+      labelPill(name, n.x, n.y + r + 16, '800 13.5px ' + SANS,
+        locked ? C.faint : C.text, 128);
+      labelPill(objLabel, n.x, n.y + r + 37, '700 11px ' + SANS,
+        isCurrent ? C.amberHot : C.dim, 128);
       /* node preview: who waits there (named) + what winning pays */
-      if (preview && preview.kinds && preview.kinds.length) {
+      if (isCurrent && preview && preview.kinds && preview.kinds.length) {
         var kinds = preview.kinds.slice(0, 4);
-        var iconY = n.y + r + 66;
-        var SHORT = { bellkeeper: 'Boss', skirmisher: 'Skirm.' };
+        var iconY = n.y + r + 62;
+        var SHORT = {
+          bellkeeper: 'Boss', skirmisher: 'Skirm.', chainhook: 'Hook',
+          unchained: 'Unch.', gravekeeper: 'Grave', bulwark: 'Bulw.',
+          spitter: 'Spit.', skitter: 'Skit.', mortar: 'Mort.',
+          hexer: 'Hexer', lancer: 'Lancer', brute: 'Brute', husk: 'Husk'
+        };
         kinds.forEach(function (kind, ki) {
           var ix = n.x + (ki - (kinds.length - 1) / 2) * 37;
           ctx.fillStyle = isCleared ? 'rgba(23,61,41,0.95)' : 'rgba(74,16,34,0.95)';
@@ -2549,7 +3035,8 @@
           ctx.save();
           ctx.beginPath(); ctx.arc(ix, iconY, 13.5, 0, Math.PI * 2); ctx.clip();
           ctx.translate(ix, iconY + 13);
-          ctx.scale(0.3, 0.3);
+          var iScale = figureFit(kind, 26, 0.3);
+          ctx.scale(iScale, iScale);
           drawFigure(ctx, kind, time, ki * 1.7 + i);
           ctx.restore();
           var klabel = SHORT[kind] || KIND_LABEL[kind] || kind;
@@ -2582,7 +3069,8 @@
       ctx.fillStyle = hg;
       ctx.fillRect(hx - 27, 632, 54, 54);
       ctx.translate(hx, 684);
-      ctx.scale(0.64, 0.64);
+      var hScale = figureFit(h.kind, 52, 0.64);
+      ctx.scale(hScale, hScale);
       drawFigure(ctx, h.kind, time, i * 2);
       ctx.restore();
       ctx.strokeStyle = HERO_COLORS[h.kind] || '#46587c';
@@ -2599,13 +3087,14 @@
         ctx.fill();
       }
     });
-    panelBox(ctx, 768, 604, 432, 86, 'RELICS');
     var relics = ui.relics || [];
+    panelBox(ctx, 768, 604, 432, 86,
+      relics.length ? 'RELICS (' + relics.length + ')' : 'RELICS');
     if (!relics.length) {
       text(ctx, 'No relics yet — win a battle to earn one.', 784, 652,
         'italic 600 14px ' + SANS, C.faint, 'left');
-    } else {
-      relics.slice(0, 6).forEach(function (r, i) {
+    } else if (relics.length <= 6) {
+      relics.forEach(function (r, i) {
         var rx = 812 + i * 66;
         ctx.fillStyle = 'rgba(255,176,46,0.14)';
         ctx.beginPath(); ctx.arc(rx, 647, 19, 0, Math.PI * 2); ctx.fill();
@@ -2621,12 +3110,28 @@
           text(ctx, nm, rx, 676, '700 10px ' + SANS, C.dim, 'center');
         }
       });
+    } else {
+      /* two rows of icons; overflow summarised as +N, never dropped */
+      var shown = relics.slice(0, 12);
+      shown.forEach(function (r, i) {
+        var rx = 800 + (i % 6) * 58;
+        var ry = i < 6 ? 640 : 672;
+        ctx.fillStyle = 'rgba(255,176,46,0.14)';
+        ctx.beginPath(); ctx.arc(rx, ry, 14, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = RELIC_COLORS[r.id] || C.amber; ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.arc(rx, ry, 14, 0, Math.PI * 2); ctx.stroke();
+        drawRelicIcon(ctx, r.id, rx, ry, 11, time);
+      });
+      if (relics.length > shown.length) {
+        text(ctx, '+' + (relics.length - shown.length), 800 + 6 * 58 - 14, 656,
+          '900 16px ' + SANS, C.amberHot, 'center');
+      }
     }
     button(ctx, ui, 'enterbattle', 572, 604, 184, 86,
-      current >= 9 ? 'RUN DONE' : 'ENTER BATTLE',
-      { primary: true, fontSize: 19, disabled: current >= 9,
-        sub: current >= 9 ? 'All nine bells rung'
-          : 'Battle ' + (current + 1) + ' of 9' });
+      current >= 12 ? 'RUN DONE' : 'ENTER BATTLE',
+      { primary: true, fontSize: 19, disabled: current >= 12,
+        sub: current >= 12 ? 'All twelve bells rung'
+          : 'Battle ' + (current + 1) + ' of 12' });
   }
 
   /* ---------- reward ---------- */
@@ -2656,16 +3161,6 @@
     ctx.globalAlpha = 0.55;
     drawBell(ctx, 640, 330, 2.1, time);
     ctx.globalAlpha = 1;
-    ['warden', 'pyre', 'mender', 'skirmisher'].forEach(function (k, hi) {
-      var hx = 150 + hi * 330;
-      ctx.globalAlpha = 0.34;
-      ctx.save();
-      ctx.translate(hx, 688);
-      ctx.scale(1.25, 1.25);
-      drawFigure(ctx, k, time, hi * 1.9);
-      ctx.restore();
-      ctx.globalAlpha = 1;
-    });
     var vg2 = ctx.createRadialGradient(640, 340, 330, 640, 360, 860);
     vg2.addColorStop(0, 'rgba(0,0,0,0)');
     vg2.addColorStop(1, 'rgba(0,0,0,0.62)');
@@ -2762,16 +3257,15 @@
         text(ctx, choice.stat, cx + cw / 2, cy + ch - 48,
           '900 15px ' + SANS, '#ffe1a1', 'center');
       }
-      /* hero strip: portraits + HP bars + per-hero before/after, so
-         who benefits (and by how much) is visible on the card */
+      /* hero strip: portraits + a single delta line each */
       var heroRows = choice.heroRows || [];
       if (heroRows.length) {
-        var stripY = cy + ch - 124;
+        var stripY = cy + ch - 104;
         ctx.fillStyle = 'rgba(255,176,46,0.4)';
         ctx.fillRect(cx + 26, stripY - 8, cw - 52, 1.6);
         heroRows.slice(0, 4).forEach(function (hr, hi) {
           var hx = cx + 26 + hi * 72 + 32;
-          var benefits = !!hr.note;
+          var benefits = !!hr.note || hr.after !== hr.hp;
           ctx.save();
           ctx.beginPath(); rr(ctx, hx - 21, stripY, 42, 42, 8); ctx.clip();
           var hpg = ctx.createLinearGradient(hx, stripY, hx, stripY + 42);
@@ -2780,38 +3274,19 @@
           ctx.fillStyle = hpg;
           ctx.fillRect(hx - 21, stripY, 42, 42);
           ctx.translate(hx, stripY + 41);
-          ctx.scale(0.52, 0.52);
+          var hrScale = figureFit(hr.kind, 40, 0.52);
+          ctx.scale(hrScale, hrScale);
           drawFigure(ctx, hr.kind, time, hi * 2.1);
           ctx.restore();
           ctx.strokeStyle = benefits
             ? (HERO_COLORS[hr.kind] || C.amber) : 'rgba(90,110,150,0.5)';
           ctx.lineWidth = benefits ? 2.2 : 1.4;
           rr(ctx, hx - 21, stripY, 42, 42, 8); ctx.stroke();
-          text(ctx, hr.name, hx, stripY + 53, '800 11px ' + SANS,
-            benefits ? C.text : C.faint, 'center');
-          /* HP bar: current fill, brighter segment up to after-value */
-          ctx.fillStyle = 'rgba(5,7,12,0.88)';
-          rr(ctx, hx - 27, stripY + 61, 54, 8, 3); ctx.fill();
-          var maxRef = Math.max(hr.maxHp, hr.after || 0, 1);
-          if (hr.after > hr.hp) {
-            ctx.fillStyle = 'rgba(74,222,128,0.45)';
-            rr(ctx, hx - 27, stripY + 61, 54 * clamp(hr.after / maxRef, 0, 1), 8, 3);
-            ctx.fill();
-          }
-          ctx.fillStyle = hr.hp / hr.maxHp > 0.35 ? '#4ade80' : '#ff3b57';
-          if (hr.hp > 0) {
-            rr(ctx, hx - 27, stripY + 61, 54 * clamp(hr.hp / maxRef, 0, 1), 8, 3);
-            ctx.fill();
-          }
-          var hpLabel = hr.after !== hr.hp
-            ? hr.hp + ' \u2192 ' + hr.after + ' HP'
-            : hr.hp + '/' + hr.maxHp + ' HP';
-          text(ctx, hpLabel, hx, stripY + 79, '800 10.5px ' + SANS,
-            hr.after !== hr.hp ? '#a7f3c9' : C.dim, 'center');
-          if (hr.note) {
-            text(ctx, hr.note, hx, stripY + 93, '700 9.5px ' + SANS,
-              medallionCol, 'center');
-          }
+          var delta = hr.note ||
+            (hr.after !== hr.hp
+              ? hr.hp + ' \u2192 ' + hr.after + ' HP' : '\u2014');
+          text(ctx, delta, hx, stripY + 56, '800 10.5px ' + SANS,
+            benefits ? '#a7f3c9' : C.faint, 'center');
         });
       }
       text(ctx, 'Press ' + (i + 1) + ' or click', cx + cw / 2, cy + ch - 14,
@@ -2838,9 +3313,9 @@
       ['4. Block and cover', 'Block absorbs damage before HP and expires next round. Standing by cover stone cuts ranged damage. High ground adds +1. Ember tiles burn for 2.']
     ];
     var colR = [
-      ['Controls', 'Click hero, click tile to move, click enemy to attack. Keys 1-4 pick actions, Tab cycles heroes, arrows + Enter work too.'],
+      ['Controls', 'Click hero, click tile to move, click enemy to attack. Keys 1-5 pick actions, Tab cycles heroes, arrows + Enter work too.'],
       ['End turn', 'Press END TURN (or E / Space). Enemies then follow their intents — kill, push, root or stun them first to spoil the plan.'],
-      ['The run', 'Nine battles across three acts. Hero HP carries over; downed heroes return next battle at half. Pick 1 of 3 rewards after each win.'],
+      ['The run', 'Twelve battles across three acts. Hero HP carries over; downed heroes return next battle at half. Pick 1 of 3 rewards after each win.'],
       ['The Bellkeeper', 'At 66% and 33% HP he tolls: heroes are pushed back, ember spreads, husks rise. Keep your sigils ready.']
     ];
     function column(items, cx) {
@@ -2956,6 +3431,7 @@
     floater: floater,
     shakeIt: shakeIt,
     setReducedMotion: function (on) { reducedMotion = !!on; },
+    setShowSigilLabels: function (on) { showSigilLabels = !!on; },
     kindLabel: function (k) { return KIND_LABEL[k] || k; },
     heroColor: function (k) { return HERO_COLORS[k] || C.amber; }
   };
