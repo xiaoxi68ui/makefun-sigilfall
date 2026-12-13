@@ -386,7 +386,40 @@
               ((s.relics || []).length + 1)
           ]);
         }
+        var RELIC_HERO_NOTE = {
+          frostbrand: ['root: intent -2', '', '', ''],
+          emberHeart: ['', 'BURN 5 \u2192 7', '', ''],
+          stormCoil: ['', '', '', 'SHOCK 2 \u2192 3'],
+          wardstone: ['', '', 'WARD heal 3 \u2192 6', ''],
+          warDrum: ['1st hit +2', '1st hit +2', '1st hit +2', '1st hit +2'],
+          bellRope: ['block +2', 'block +2', 'block +2', 'block +2'],
+          ironBoots: ['no push', 'no push', 'no push', 'no push'],
+          highBanner: ['high +2', 'high +2', 'high +2', 'high +2'],
+          longArm: ['', 'range +1', 'range +1', ''],
+          cinderBoots: ['ember +1', 'ember +1', 'ember +1', 'ember +1'],
+          secondWind: ['revive 6', 'revive 6', 'revive 6', 'revive 6'],
+          sigilInk: ['paints sigil', 'paints sigil', 'paints sigil',
+            'paints sigil']
+        };
+        var heroRows = (s.party || []).map(function (pp, hi) {
+          var now = Math.max(0, pp.hp);
+          var after = now, note = '';
+          if (c.type === 'heal') {
+            after = Math.min(pp.maxHp, now + Math.ceil(pp.maxHp * 0.4));
+            note = '+' + (after - now) + ' HP';
+          } else if (c.type === 'maxhp') {
+            after = Math.min(pp.maxHp + 3, now + 3);
+            note = '+3 max HP';
+          } else if (c.type === 'upgrade') {
+            note = '+1 DMG';
+          } else if (c.type === 'relic') {
+            note = (RELIC_HERO_NOTE[c.relicId] || [])[hi] || '';
+          }
+          return { kind: pp.kind, name: heroDef(pp.kind).name || pp.kind,
+            hp: now, maxHp: pp.maxHp, after: after, note: note };
+        });
         return {
+          heroRows: heroRows,
           id: c.id, name: c.name, desc: c.desc, relicId: c.relicId || null,
           icon: c.type === 'relic' ? 'relic' : c.type, stat: stat,
           consequence: consequence,
@@ -418,14 +451,14 @@
         var detail = m.objective.type === 'defend'
           ? 'Hold ' + m.objective.rounds + ' rounds'
           : m.objective.type === 'survive'
-            ? 'Survive ' + m.objective.rounds + ' rounds'
-            : m.objective.type === 'gate' ? 'Hero to gate'
-              : m.objective.type === 'boss' ? 'Tolls 66/33%'
-                : 'Rout all';
+            ? m.objective.rounds + ' rounds'
+            : m.objective.type === 'boss' ? 'Tolls 66/33%'
+              : '';
         return {
           kinds: kinds,
-          reward: detail + ' · ' +
-            (mi === L.MAPS.length - 1 ? 'Final ledger' : 'Win 1 of 3')
+          detail: detail,
+          reward: mi === L.MAPS.length - 1
+            ? 'Final ledger' : 'Reward: pick 1 of 3'
         };
       });
     }
@@ -1165,34 +1198,41 @@
     var state;
     if (name === 'boss') {
       state = L.startBattle(L.createRun(20261214), 8);
-      stageUnit(state, 'warden', 3, 3, 20, 8);
-      stageUnit(state, 'pyre', 2, 5, 13, 0);
-      stageUnit(state, 'mender', 6, 5, 16, 4);
-      stageUnit(state, 'skirmisher', 5, 4, 17, 0);
+      /* Spread across the centre row so no figure or ledger box hides
+         another unit; every intent below is in real range and the
+         forecast simulation lands exactly the chip damage:
+         E1 boss 8 = Skirmisher IN 8, E2 hexer 3 (high ground) = Pyre
+         IN 3, E3 mortar 4 + E4 skitter 3 = Mender IN 7, E5 husk 4 =
+         Warden IN 4. refreshIntentDamage derives the chip numbers. */
+      stageUnit(state, 'warden', 3, 4, 20, 8);
+      stageUnit(state, 'pyre', 0, 4, 13, 0);
+      stageUnit(state, 'mender', 5, 4, 16, 4);
+      stageUnit(state, 'skirmisher', 5, 2, 17, 0);
       var boss = null, template = null;
       state.units.forEach(function (u) {
         if (u.kind === 'bellkeeper') boss = u;
         if (u.side === 'enemy' && !template) template = u;
       });
       /* 38/60: past the 66% TOLL tick, so bossPhase 1 is truthful */
-      stageUnit(state, boss.uid, 4, 2, 38, 0);
+      stageUnit(state, boss.uid, 3, 2, 38, 0);
       boss.bossPhase = 1;
       state.units = state.units.filter(function (u) {
         return u.side === 'hero' || u === boss;
       });
-      var hexer = stageEnemy(state, template, 'hexer', 1, 2, 12, 'e91');
-      var mortar = stageEnemy(state, template, 'mortar', 6, 1, 12, 'e92');
-      var skitter = stageEnemy(state, template, 'skitter', 5, 3, 8, 'e93');
-      var husk = stageEnemy(state, template, 'husk', 2, 3, 11, 'e94');
-      stageIntent(boss, 'warden', { x: 3, y: 3 }, 8, { push: 1 });
+      var hexer = stageEnemy(state, template, 'hexer', 1, 2, 12, 'e92');
+      var mortar = stageEnemy(state, template, 'mortar', 8, 4, 12, 'e93');
+      var skitter = stageEnemy(state, template, 'skitter', 6, 4, 8, 'e94');
+      var husk = stageEnemy(state, template, 'husk', 2, 4, 11, 'e95');
+      stageIntent(boss, 'skirmisher', { x: 5, y: 2 }, 8, { push: 1 });
+      stageIntent(hexer, 'pyre', { x: 0, y: 4 }, 2);
       stageIntent(mortar, null, { x: 5, y: 4 }, 4, { aoe: true });
-      stageIntent(hexer, 'pyre', { x: 2, y: 5 }, 2);
-      stageIntent(skitter, 'mender', { x: 6, y: 5 }, 3);
-      stageIntent(husk, 'warden', { x: 3, y: 3 }, 4);
+      stageIntent(skitter, 'mender', { x: 5, y: 4 }, 3);
+      stageIntent(husk, 'warden', { x: 3, y: 4 }, 4);
+      if (L.refreshIntentDamage) L.refreshIntentDamage(state);
       stageSigils(state, [
-        [4, 3, 'FROST', 'warden'], [4, 4, 'BURN', 'pyre'],
-        [3, 3, 'SHOCK', 'skirmisher'], [5, 5, 'WARD', 'mender'],
-        [2, 4, 'BURN', 'pyre'], [6, 4, 'SHOCK', 'skirmisher']
+        [4, 1, 'BURN', 'pyre'], [2, 3, 'FROST', 'warden'],
+        [6, 3, 'SHOCK', 'skirmisher'], [4, 5, 'WARD', 'mender'],
+        [7, 3, 'FROST', 'warden']
       ]);
       state.round = 4;
       state.relics = ['emberHeart', 'stormCoil', 'bellRope'];
@@ -1208,8 +1248,8 @@
       ];
       refreshPosCache();
       select('warden', true);
-      G.coachMsg = 'Bellkeeper at 38/60 — past the first TOLL tick. ' +
-        'Spoil the mortar blast before the 33% toll.';
+      G.coachMsg = 'Bellkeeper 38/60, past the first TOLL. ' +
+        'E3 + E4 = 7 DMG on Mender — spoil one before the 33% toll.';
       G.coachUntil = Infinity;
       return true;
     }
@@ -1260,27 +1300,33 @@
        Mace 5 pushes the 18-HP Brute east onto WARD 2, which shoves him
        onto BURN 7 (4 + 1 Pyre + 2 Ember Heart); the BURN chains to the
        FROST and SHOCK sigils for 2 + 2.  5 + 2 + 7 + 2 + 2 = 18. */
+    /* Restaged mid-board (row 2) so the chain fills the frame centre:
+       heroes spread left/centre/bottom/right, chain runs 4,2 -> 7,2.
+       Intents reconcile exactly: E1 Brute 9 (7 + 1 enrage + 1 high
+       ground) = Warden IN 9; E2 Husk 5 (4 + 1 enrage) = Skirmisher
+       IN 5, derived by refreshIntentDamage, not hand-written. */
     state = L.startBattle(L.createRun(20261214), 1);
-    stageUnit(state, 'warden', 2, 4, 22, 6);
-    stageUnit(state, 'pyre', 2, 2, 16, 0);
-    stageUnit(state, 'mender', 3, 5, 18, 4);
-    stageUnit(state, 'skirmisher', 0, 5, 15, 0);
+    stageUnit(state, 'warden', 3, 2, 22, 6);
+    stageUnit(state, 'pyre', 1, 4, 16, 0);
+    stageUnit(state, 'mender', 3, 6, 18, 4);
+    stageUnit(state, 'skirmisher', 7, 5, 15, 0);
     var tmpl = null;
     state.units.forEach(function (u) {
       if (u.side === 'enemy' && !tmpl) tmpl = u;
     });
     state.units = state.units.filter(function (u) { return u.side === 'hero'; });
-    var brute = stageEnemy(state, tmpl, 'brute', 3, 4, 18, 'e81');
-    var husk2 = stageEnemy(state, tmpl, 'husk', 1, 5, 11, 'e82');
-    /* only two intents on the cover, numbered 1 and 2, clear of the chips */
-    stageIntent(brute, 'warden', { x: 2, y: 4 }, 7, { push: 1 });
-    stageIntent(husk2, 'skirmisher', { x: 0, y: 5 }, 4);
+    var brute = stageEnemy(state, tmpl, 'brute', 4, 2, 18, 'e81');
+    var husk2 = stageEnemy(state, tmpl, 'husk', 8, 5, 11, 'e82');
+    /* only two intents on the cover, E1 and E2, clear of the chips */
+    stageIntent(brute, 'warden', { x: 3, y: 2 }, 7, { push: 1 });
+    stageIntent(husk2, 'skirmisher', { x: 7, y: 5 }, 4);
     stageSigils(state, [
-      [4, 4, 'WARD', 'mender'], [5, 4, 'BURN', 'pyre'],
-      [6, 4, 'FROST', 'warden'], [5, 3, 'SHOCK', 'skirmisher'],
-      [1, 1, 'SHOCK', 'skirmisher'], [7, 2, 'FROST', 'warden']
+      [5, 2, 'WARD', 'mender'], [6, 2, 'BURN', 'pyre'],
+      [7, 2, 'FROST', 'warden'], [6, 3, 'SHOCK', 'skirmisher'],
+      [1, 1, 'SHOCK', 'skirmisher'], [8, 1, 'FROST', 'warden']
     ]);
     state.round = 3;
+    if (L.refreshIntentDamage) L.refreshIntentDamage(state);
     state.pendingSpawns = [{ round: 4, kind: 'husk', x: 4, y: 6 }];
     state.party[0].hp = 22; state.party[1].hp = 16;
     state.party[2].hp = 18; state.party[3].hp = 15;
@@ -1296,17 +1342,17 @@
     G.lethal = {
       text: 'LETHAL -18',
       sub: 'MACE 5 + WARD 2 + BURN 7 + CHAIN 2 + CHAIN 2 = 18',
-      path: [{ x: 3, y: 4 }, { x: 4, y: 4 }, { x: 5, y: 4 }, { x: 6, y: 4 }],
+      path: [{ x: 4, y: 2 }, { x: 5, y: 2 }, { x: 6, y: 2 }, { x: 7, y: 2 }],
       chips: [
-        { x: 3, y: 4, dx: -6, dy: -94, n: 1, label: 'MACE', value: 5,
+        { x: 4, y: 2, dx: 34, dy: -104, n: 1, label: 'MACE', value: 5,
           color: '#37d5e8' },
-        { x: 4, y: 4, dx: 0, dy: 62, n: 2, label: 'WARD', value: 2,
+        { x: 5, y: 2, dx: 0, dy: 74, n: 2, label: 'WARD', value: 2,
           color: '#4ade80' },
-        { x: 5, y: 4, dx: 46, dy: -60, n: 3, label: 'BURN', value: 7,
+        { x: 6, y: 2, dx: 40, dy: -64, n: 3, label: 'BURN', value: 7,
           color: '#ff7a2a' },
-        { x: 6, y: 4, dx: 0, dy: 62, n: 4, label: 'CHAIN', value: 2,
+        { x: 7, y: 2, dx: 6, dy: 74, n: 4, label: 'CHAIN', value: 2,
           color: '#59e3ff' },
-        { x: 5, y: 3, dx: 34, dy: -62, n: 5, label: 'CHAIN', value: 2,
+        { x: 6, y: 3, dx: 74, dy: 54, n: 5, label: 'CHAIN', value: 2,
           color: '#ffe14d' }
       ]
     };
