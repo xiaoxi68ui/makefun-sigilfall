@@ -44,7 +44,15 @@
     hasSave: false,
     saveSummary: '',
     chainCount: 0,
-    started: false
+    started: false,
+    stateVersion: 0,        /* bumped on every state adoption: preview cache key */
+    previewCache: { key: '', value: null },
+    fxParticles: [],        /* main-drawn directional particles (overlay) */
+    fxArcs: [],             /* chain lightning arcs (overlay) */
+    hpGhosts: {},           /* uid -> {fromHp,toHp,maxHp,t,ttl,x,y,boss} */
+    dying: {},              /* uid -> {kind,side,x,y,t,ttl,started} for render */
+    hitStop: 0,             /* seconds of frozen animation (click speeds it) */
+    pendingShake: 0         /* shake magnitude released after hit-stop */
   };
 
   /* ---------- helpers ---------- */
@@ -66,6 +74,11 @@
     return units().filter(function (u) { return u.side === 'hero' && u.alive; });
   }
   function phase() { return G.state ? G.state.phase : 'campaign'; }
+  function setState(next) {
+    G.state = next;
+    G.stateVersion += 1;
+    G.previewCache = { key: '', value: null };
+  }
   function animating() { return !!G.anim || G.queue.length > 0; }
   function heroDef(kind) { return (L && L.HEROES && L.HEROES[kind]) || {}; }
   function enemyDef(kind) { return (L && L.ENEMIES && L.ENEMIES[kind]) || {}; }
@@ -108,11 +121,11 @@
     if (!state) return '';
     var battle = (state.mapIndex || 0) + 1;
     if (state.phase === 'campaign') {
-      return 'Next: battle ' + Math.min(9, (state.nextMapIndex || 0) + 1) + ' of 9';
+      return 'Next: battle ' + Math.min(12, (state.nextMapIndex || 0) + 1) + ' of 12';
     }
     if (state.phase === 'victory') return 'Run complete — grade ' + (state.grade || '?');
-    if (state.phase === 'defeat') return 'Fallen on battle ' + battle + ' of 9';
-    return 'Battle ' + battle + ' of 9 · Round ' + (state.round || 1) +
+    if (state.phase === 'defeat') return 'Fallen on battle ' + battle + ' of 12';
+    return 'Battle ' + battle + ' of 12 · Round ' + (state.round || 1) +
       (state.mapName ? ' · ' + state.mapName : '');
   }
   function loadSave() {
@@ -179,7 +192,7 @@
   function objectiveText() {
     var s = G.state;
     if (!s || !s.objective) return 'Rout the horde.';
-    var txt = s.objective.desc || 'Rout the horde.';
+    var txt = (s.objective.desc || 'Rout the horde.').split('. ')[0] + '.';
     if (s.objective.type === 'defend') {
       txt += ' Bell HP ' + s.bellHp + '.';
       var left = s.objective.rounds - s.round + 1;
@@ -216,13 +229,22 @@
         id: id,
         label: sk.name || id,
         sub: cdLeft > 0 ? 'Ready in ' + cdLeft + ' round' + (cdLeft === 1 ? '' : 's')
-          : (sk.desc || ''),
+          : ({ shieldWall: 'Allies +6 block', bellSlam: 'Adjacent 4 · Push 2',
+               toll: 'Within 2: 2 · Pull 1', emberArc: 'Tile + neighbours: 3',
+               kindling: 'Paint 3 BURN sigils', backdraft: 'Detonate a sigil: 3',
+               mend: 'Heal an ally 7', aegisBloom: 'Ally +8 block',
+               cleanse: 'Heal 4 · clear burn/curse',
+               dashStrike: 'Dash 3, strike 5', fanOfKnives: 'Adjacent enemies: 3',
+               swapStep: 'Swap places, both paint' }[id] || sk.desc || ''),
         disabled: sel.acted || cdLeft > 0 || phase() !== 'player',
         cdLeft: cdLeft
       });
     });
     out.push({
-      id: 'wait', label: 'Wait', sub: 'End this hero\u2019s turn',
+      id: 'wait', label: 'Wait',
+      sub: (G.state && (G.state.relics || []).indexOf('vigilCandle') >= 0)
+        ? 'End turn · +3 block (Vigil Candle)'
+        : 'End this hero\u2019s turn',
       disabled: (sel.moved && sel.acted) || phase() !== 'player', cdLeft: 0
     });
     return out;
@@ -261,15 +283,28 @@
           '. Kill, push, root or stun to spoil it.';
       }
       if (hu && hu.side === 'hero') {
-        var incoming = 0, net = null;
+        var incoming = 0, net = null, lethal = false;
         try {
           L.forecast(s).heroes.forEach(function (f) {
-            if (f.unitId === hu.uid) { incoming = f.incoming; net = f.net; }
+            if (f.unitId === hu.uid) {
+              incoming = f.incoming; net = f.net; lethal = !!f.lethal;
+            }
           });
         } catch (e) { /* ignore */ }
         if (incoming > 0) {
-          return hu.name + ': incoming ' + incoming + ' vs block ' + hu.block +
-            ((net != null ? net : incoming - hu.block) >= hu.hp ? ' — LETHAL unless you act!' : '.');
+          var netDmg = net != null ? net : incoming - hu.block;
+          var tail = '.';
+          if (lethal) tail = ' — LETHAL unless you act!';
+          else if (netDmg >= hu.hp) {
+            /* net >= hp but the simulation does not down them:
+               Second Wind raises them again, so do not cry LETHAL. */
+            tail = (s.relics || []).indexOf('secondWind') >= 0 &&
+                !s.secondWindUsed
+              ? ' — Second Wind will raise them at 6 HP.'
+              : ' — the forecast says they survive it.';
+          }
+          return hu.name + ': incoming ' + incoming + ' vs block ' +
+            hu.block + tail;
         }
       }
     }
@@ -294,12 +329,194 @@
     }
     return 'Click a hero. Magenta arrows are enemy intents — spoil them.';
   }
+
+  /* ---------- real hover preview (trial-run through logic) ----------
+     Hovering a legal attack/skill target runs L.applyAction on the
+     current state (logic is pure: inputs are never mutated) and reads
+     the resulting events, so the banner/chips are the numbers that
+     would actually land — pushes, sigils, chains, block and all.
+     Cached by state version + action, so it runs once per hover. */
+  function previewActionFor() {
+    if (shot || !L || !G.state || !G.hover || animating()) return null;
+    if (G.screen !== 'battle' || phase() !== 'player') return null;
+    var sel = unitById(G.selectedId);
+    if (!sel || sel.side !== 'hero' || !sel.alive || sel.acted) return null;
+    var hoverUnit = unitAt(G.hover.x, G.hover.y);
+    if (G.armed) {
+      var match = null;
+      G.targets.forEach(function (t) {
+        if (match) return;
+        if (t.x === G.hover.x && t.y === G.hover.y) match = t;
+        else if (hoverUnit && t.targetId === hoverUnit.uid &&
+            skillDef(G.armed).target === 'dash') match = t;
+      });
+      if (!match) return null;
+      if (G.armed === 'basic') {
+        return { action: { type: 'attack', unitId: sel.uid,
+            targetId: match.targetId },
+          label: (heroDef(sel.kind).basic || {}).name || 'Attack',
+          x: G.hover.x, y: G.hover.y };
+      }
+      return { action: { type: 'skill', unitId: sel.uid, skillId: G.armed,
+          x: match.x, y: match.y, targetId: match.targetId || null },
+        label: skillDef(G.armed).name || G.armed,
+        x: G.hover.x, y: G.hover.y };
+    }
+    if (hoverUnit && hoverUnit.side === 'enemy') {
+      var inRange = G.targets.some(function (t) {
+        return t.targetId === hoverUnit.uid;
+      });
+      if (inRange) {
+        return { action: { type: 'attack', unitId: sel.uid,
+            targetId: hoverUnit.uid },
+          label: (heroDef(sel.kind).basic || {}).name || 'Attack',
+          x: G.hover.x, y: G.hover.y };
+      }
+    }
+    return null;
+  }
+  function computePreview() {
+    var want = previewActionFor();
+    if (!want) return null;
+    var key = G.stateVersion + '|' + JSON.stringify(want.action);
+    if (G.previewCache.key === key) return G.previewCache.value;
+    var value = null;
+    try {
+      var res = L.applyAction(G.state, want.action);
+      var events = res.events || [];
+      if (!events.some(function (e) { return e.type === 'invalid'; })) {
+        var sideOf = {};
+        units().forEach(function (u) { sideOf[u.uid] = u.side; });
+        var killed = events.filter(function (e) {
+          return e.type === 'death' && sideOf[e.unitId] === 'enemy';
+        }).map(function (e) { return e.unitId; });
+        var focus = killed.length ? killed[0] : null;
+        var lastElement = null, chips = [], total = 0, hpTotal = 0;
+        var healTotal = 0, pushed = false, pulled = false;
+        events.forEach(function (ev) {
+          if (ev.type === 'sigilTrigger' || ev.type === 'chain') {
+            lastElement = ev.element || lastElement;
+          }
+          if (ev.type === 'push') pushed = true;
+          if (ev.type === 'pull') pulled = true;
+          if (ev.type === 'heal' && sideOf[ev.unitId] === 'hero') {
+            healTotal += ev.amount || 0;
+          }
+          if (ev.type !== 'damage' || sideOf[ev.unitId] !== 'enemy') return;
+          if (focus && ev.unitId !== focus) return;
+          var label;
+          if (ev.kind === 'chain') label = 'CHAIN';
+          else if (ev.kind === 'sigil') label = lastElement || 'SIGIL';
+          else if (ev.kind === 'crash') label = 'CRASH';
+          else if (ev.kind === 'burn' || ev.kind === 'ember') {
+            label = String(ev.kind).toUpperCase();
+          } else if (!chips.length) label = want.label.toUpperCase();
+          else label = String(ev.kind || 'HIT').toUpperCase();
+          chips.push({ x: typeof ev.x === 'number' ? ev.x : want.x,
+            y: typeof ev.y === 'number' ? ev.y : want.y,
+            label: label, value: ev.amount || 0 });
+          total += ev.amount || 0;
+          hpTotal += ev.hpDamage != null ? ev.hpDamage : (ev.amount || 0);
+        });
+        if (total > 0 || healTotal > 0) {
+          /* cap at 5 chips; the last one absorbs the remainder so the
+             equation still sums to the total */
+          if (chips.length > 5) {
+            var rest = chips.slice(4).reduce(function (a, c) {
+              return a + c.value;
+            }, 0);
+            chips = chips.slice(0, 4).concat([{
+              x: want.x, y: want.y, label: 'MORE', value: rest }]);
+          }
+          var colors = { FROST: '#59e3ff', BURN: '#ff7a2a',
+            SHOCK: '#ffe14d', WARD: '#4ade80', CHAIN: '#ffd23e',
+            CRASH: '#ffb02e' };
+          chips = chips.map(function (c, i) {
+            return { x: c.x, y: c.y, n: i + 1, label: c.label,
+              value: c.value, color: colors[c.label] || '#37d5e8',
+              dx: (i % 2 ? 44 : -6), dy: (i % 2 ? 74 : -104) };
+          });
+          var equation = chips.map(function (c) { return c.value; })
+            .join(' + ') + ' = ' + total;
+          value = {
+            lethal: killed.length > 0,
+            kills: killed.length,
+            total: total, hpTotal: hpTotal, healTotal: healTotal,
+            text: killed.length ? 'LETHAL -' + total
+              : (total > 0 ? '-' + hpTotal : '+' + healTotal + ' HP'),
+            sub: total > 0
+              ? equation + (pushed ? ' · pushes' : '') +
+                (pulled ? ' · pulls' : '')
+              : 'heals ' + healTotal + ' HP',
+            chips: chips,
+            path: chips.reduce(function (acc, c) {
+              var last = acc[acc.length - 1];
+              if (!last || last.x !== c.x || last.y !== c.y) {
+                acc.push({ x: c.x, y: c.y });
+              }
+              return acc;
+            }, []),
+            x: want.x, y: want.y, label: want.label
+          };
+        }
+      }
+    } catch (e) { value = null; }
+    G.previewCache = { key: key, value: value };
+    return value;
+  }
+  function movePreviewFor() {
+    if (shot || !G.hover || animating() || G.armed) return null;
+    if (G.screen !== 'battle' || phase() !== 'player') return null;
+    var sel = unitById(G.selectedId);
+    if (!sel || sel.side !== 'hero' || sel.moved) return null;
+    var move = null;
+    G.moves.forEach(function (m) {
+      if (m.x === G.hover.x && m.y === G.hover.y) move = m;
+    });
+    if (!move) return null;
+    var path = (move.path && move.path.length)
+      ? [{ x: sel.x, y: sel.y }].concat(move.path)
+      : [{ x: sel.x, y: sel.y }, { x: move.x, y: move.y }];
+    return { path: path, x: move.x, y: move.y,
+      element: sel.element || heroDef(sel.kind).element || '' };
+  }
+  /* overrides handed to render: animation overrides win; otherwise a
+     small per-kind idle bob (heroes breathe slow, skitters jitter,
+     the Bellkeeper barely sways). Off in shots and reduced motion.
+     Override objects may carry sx/sy/rot/alpha for render to apply. */
+  var IDLE = { warden: [1.6, 1.6], pyre: [2.2, 2.4], mender: [1.9, 2.0],
+    skirmisher: [3.0, 2.6], husk: [1.2, 1.4], skitter: [4.2, 3.0],
+    spitter: [2.0, 1.8], brute: [1.0, 1.2], lancer: [1.8, 1.6],
+    hexer: [2.4, 2.2], bulwark: [0.9, 1.0], mortar: [1.4, 1.2],
+    chainhook: [2.6, 2.0], unchained: [3.4, 2.8],
+    gravekeeper: [1.1, 1.5], bellkeeper: [0.7, 1.0] };
+  function effectiveOverrides(time) {
+    var out = {};
+    Object.keys(G.overrides).forEach(function (k) { out[k] = G.overrides[k]; });
+    if (shot || reducedMotion || G.screen !== 'battle') return out;
+    units().forEach(function (u) {
+      if (!u.alive || out[u.uid] || G.hidden[u.uid]) return;
+      var cfg = IDLE[u.kind] || [1.8, 1.8];
+      var seed = 0;
+      String(u.uid).split('').forEach(function (ch) {
+        seed += ch.charCodeAt(0);
+      });
+      var c = tilePx(u.x, u.y);
+      out[u.uid] = { x: c.x,
+        y: c.y + Math.sin(time * cfg[0] + seed) * cfg[1],
+        idle: true };
+    });
+    return out;
+  }
+
   function buildView(time) {
     var s = G.state;
     var sel = unitById(G.selectedId);
-    var forecast = [];
+    var forecast = [], forecastPerEnemy = [];
     if (s && L) {
-      try { forecast = (L.forecast(s) || {}).heroes || []; } catch (e) { forecast = []; }
+      try { var fc = L.forecast(s) || {}; forecast = fc.heroes || [];
+        forecastPerEnemy = fc.perEnemy || []; }
+      catch (e) { forecast = []; forecastPerEnemy = []; }
     }
     var party = [];
     var relics = [];
@@ -379,7 +596,19 @@
             sigilInk: ['Sigil cap 12 \u2192 16',
               'Skills also paint your tile'],
             warDrum: ['First hero attack each round +2',
-              'Opening Mace: 5 \u2192 7 damage']
+              'Opening Mace: 5 \u2192 7 damage'],
+            shatterplate: ['Push-crash damage: 1 \u2192 3',
+              'Shove foes into walls and allies'],
+            longFuse: ['Sigil chains reach 8 directions',
+              'Diagonals chain too, not just edges'],
+            bloodLedger: ['First HP lost each round: +3 block',
+              'The first wound pays for itself'],
+            graveTithe: ['Every kill: killer gains 2 block',
+              'Chain kills stack the tithe'],
+            metronome: ['Chain of 2+ sigils: all cooldowns -1',
+              'Every hero skill readies sooner'],
+            vigilCandle: ['Wait grants 3 block',
+              'Holding still is holding the line']
           };
           consequence = (RELIC_CONS[c.relicId] || ['A permanent boon']).concat([
             'Relics owned ' + (s.relics || []).length + ' \u2192 ' +
@@ -391,7 +620,7 @@
           emberHeart: ['', 'BURN 5 \u2192 7', '', ''],
           stormCoil: ['', '', '', 'SHOCK 2 \u2192 3'],
           wardstone: ['', '', 'WARD heal 3 \u2192 6', ''],
-          warDrum: ['1st hit +2', '1st hit +2', '1st hit +2', '1st hit +2'],
+          warDrum: ['team 1st +2', '\u2014', '\u2014', '\u2014'],
           bellRope: ['block +2', 'block +2', 'block +2', 'block +2'],
           ironBoots: ['no push', 'no push', 'no push', 'no push'],
           highBanner: ['high +2', 'high +2', 'high +2', 'high +2'],
@@ -399,7 +628,18 @@
           cinderBoots: ['ember +1', 'ember +1', 'ember +1', 'ember +1'],
           secondWind: ['revive 6', 'revive 6', 'revive 6', 'revive 6'],
           sigilInk: ['paints sigil', 'paints sigil', 'paints sigil',
-            'paints sigil']
+            'paints sigil'],
+          shatterplate: ['crash 3', 'crash 3', 'crash 3', 'crash 3'],
+          longFuse: ['8-way chain', '8-way chain', '8-way chain',
+            '8-way chain'],
+          bloodLedger: ['1st wound +3 BLK', '1st wound +3 BLK',
+            '1st wound +3 BLK', '1st wound +3 BLK'],
+          graveTithe: ['kill +2 BLK', 'kill +2 BLK', 'kill +2 BLK',
+            'kill +2 BLK'],
+          metronome: ['chain 2+ cd -1', 'chain 2+ cd -1',
+            'chain 2+ cd -1', 'chain 2+ cd -1'],
+          vigilCandle: ['Wait +3 BLK', 'Wait +3 BLK', 'Wait +3 BLK',
+            'Wait +3 BLK']
         };
         var heroRows = (s.party || []).map(function (pp, hi) {
           var now = Math.max(0, pp.hp);
@@ -493,6 +733,8 @@
         : '') + canAttack.length + ' hero' +
         (canAttack.length === 1 ? '' : 'es') + ' can still attack';
     }
+    var preview = computePreview();
+    var movePreview = movePreviewFor();
     return {
       screen: G.screen,
       state: s,
@@ -504,14 +746,20 @@
         hover: G.screen === 'battle' ? G.hover : null,
         cursor: G.cursor,
         showCursor: G.showCursor && G.screen === 'battle',
-        moves: G.moves,
-        targets: G.targets,
+        /* shotClean: staged shots show no move highlights / attack
+           crosshair (suppressed here and flagged for render) */
+        shotClean: !!shot,
+        moves: shot ? [] : G.moves,
+        targets: shot ? [] : G.targets,
+        preview: preview,
+        movePreview: movePreview,
         armedAction: G.armed,
         actions: actionsFor(sel),
         forecast: forecast,
+        forecastPerEnemy: forecastPerEnemy,
         objectiveText: objectiveText(),
         mapName: s && s.mapName
-          ? 'Battle ' + ((s.mapIndex || 0) + 1) + '/9 · ' + s.mapName +
+          ? 'Battle ' + ((s.mapIndex || 0) + 1) + '/12 · ' + s.mapName +
             ' · Act ' + (s.act || 1)
           : '',
         selectedStats: selStats,
@@ -519,7 +767,7 @@
         selectedSigil: selSigil,
         coach: coachText(),
         coachRight: G.screen === 'battle'
-          ? 'Tab hero · 1-4 actions · E end turn · H help · M mute'
+          ? 'Tab hero · 1-5 actions · E end turn · H help · M mute'
           : 'H help · M mute',
         endTurnSub: endTurnSub,
         inputLocked: animating() || phase() !== 'player',
@@ -539,9 +787,15 @@
           ? s.mapName + ' is quiet. One boon for the road ahead.'
           : null,
         ledger: ledger,
-        lethal: G.lethal,
+        /* staged lethal in shots; in play only a trial-run lethal */
+        lethal: shot ? G.lethal
+          : (preview && preview.lethal ? preview : null),
         ledgerMini: G.ledgerMini,
-        overrides: G.overrides,
+        dying: G.dying,
+        hpGhosts: G.hpGhosts,
+        helpText: 'Keys 1-5 pick actions (basic, 3 skills, Wait). ' +
+          'Tab cycles heroes, E ends the turn, H help, M mute.',
+        overrides: effectiveOverrides(time),
         flash: G.flash,
         hidden: G.hidden
       }
@@ -564,21 +818,69 @@
     if (reducedMotion) return 0.03;
     switch (ev.type) {
       case 'move': return 0.16 + 0.11 * ((ev.path || []).length || 1);
-      case 'push': return 0.3;
-      case 'attack': return 0.26;
+      case 'push': case 'pull': return 0.34;
+      case 'attack': return 0.34;
+      case 'skill': return 0.32;
       case 'damage': return 0.3;
-      case 'death': return 0.5;
+      case 'death': return 0.4;
       case 'sigilTrigger': return 0.42;
       case 'chain': return 0.36;
       case 'toll': return 0.8;
       case 'spawn': return 0.42;
       case 'phase': return 0.3;
       case 'activation': return 0.16;
+      case 'rage': case 'enrage': case 'snowball': return 0.45;
+      case 'cleanse': case 'backdraft': return 0.38;
+      case 'swap': case 'swapStep': return 0.38;
+      case 'chainImmune': case 'unchained': case 'immune':
+      case 'chainProof':
+      case 'chainProof': case 'detonate': return 0.32;
+      case 'shatter': case 'shatterplate': return 0.3;
+      case 'bloodLedger': case 'graveTithe': case 'metronome':
+      case 'vigil': case 'vigilCandle': case 'longFuse': return 0.28;
+      case 'heal': case 'block': return 0.24;
+      case 'emberPaint': case 'pushImmune': case 'intentWeakened':
+      case 'spawnDelayed': case 'spawnDropped': return 0.18;
       case 'objective': case 'victory': case 'defeat': return 0.7;
       case 'invalid': case 'wait': case 'sigilFade': case 'telegraph':
         return 0.05;
       default: return 0.2;
     }
+  }
+
+  /* ---------- feel helpers (overlay fx drawn by main after render) -- */
+  function startHitStop(seconds, shakeMag) {
+    if (reducedMotion) return;
+    G.hitStop = Math.max(G.hitStop, seconds);
+    if (shakeMag) G.pendingShake = Math.max(G.pendingShake, shakeMag);
+  }
+  function spawnDirectional(px, py, dirX, dirY, color, n) {
+    if (reducedMotion) return;
+    var base = Math.atan2(dirY, dirX);
+    for (var i = 0; i < n; i++) {
+      var a = base + (Math.random() - 0.5) * 1.1;
+      var v = 150 + Math.random() * 220;
+      G.fxParticles.push({ x: px, y: py - 24, vx: Math.cos(a) * v,
+        vy: Math.sin(a) * v - 70, life: 0,
+        ttl: 0.32 + Math.random() * 0.3, r: 1.8 + Math.random() * 2.6,
+        color: color });
+    }
+    if (G.fxParticles.length > 260) {
+      G.fxParticles.splice(0, G.fxParticles.length - 260);
+    }
+  }
+  function spawnArc(x0, y0, x1, y1, color) {
+    if (reducedMotion) return;
+    var pts = [];
+    var segs = 7;
+    for (var i = 0; i <= segs; i++) {
+      var f = i / segs;
+      var jitter = (i === 0 || i === segs) ? 0
+        : (Math.random() - 0.5) * 26;
+      pts.push({ x: x0 + (x1 - x0) * f + jitter,
+        y: y0 + (y1 - y0) * f - 30 - Math.sin(f * Math.PI) * 26 + jitter });
+    }
+    G.fxArcs.push({ pts: pts, life: 0, ttl: 0.34, color: color });
   }
   function playEventFx(ev) {
     var t = eventTile(ev);
@@ -591,8 +893,23 @@
         if (A) A.play('hit');
         R.burst(c.x, c.y - 20, '#ffd98a', 8, 150);
         break;
-      case 'damage':
+      case 'damage': {
         G.flash[ev.unitId] = nowSec() + 0.28;
+        var victim = unitById(ev.unitId);
+        if (victim && (ev.hpDamage || 0) > 0) {
+          G.hpGhosts[ev.unitId] = {
+            fromHp: (ev.hp != null ? ev.hp : victim.hp) + ev.hpDamage,
+            toHp: ev.hp != null ? ev.hp : victim.hp,
+            maxHp: victim.maxHp, t: 0, ttl: 0.85,
+            x: t.x, y: t.y, boss: victim.kind === 'bellkeeper' };
+        }
+        var srcPos = ev.sourceId && G.posCache[ev.sourceId];
+        var dirX = srcPos ? Math.sign(t.x - srcPos.x) : 1;
+        var dirY = srcPos ? Math.sign(t.y - srcPos.y) : 0;
+        if (!dirX && !dirY) dirX = 1;
+        spawnDirectional(c.x, c.y, dirX, dirY,
+          side === 'hero' ? '#ff5c7a' : '#ffb02e',
+          ev.amount >= 8 ? 22 : 13);
         if (ev.absorbed > 0 && ev.hpDamage === 0) {
           R.floater(c.x, c.y - 58, 'BLOCKED', '#7dd3fc', false);
           if (A) A.play('block');
@@ -601,9 +918,11 @@
             side === 'hero' ? '#ff5c7a' : '#ffd23e', ev.amount >= 8);
           R.burst(c.x, c.y - 26, side === 'hero' ? '#ff5c7a' : '#ffb02e', 14, 210);
           if (A) A.play(ev.amount >= 8 ? 'heavyHit' : 'hit');
-          if (side === 'hero') R.shakeIt(3.5);
+          if (ev.amount >= 8) startHitStop(0.075, 4.5);
+          else if (side === 'hero') R.shakeIt(3.5);
         }
         break;
+      }
       case 'heal':
         if (ev.amount > 0) {
           R.floater(c.x, c.y - 58, '+' + ev.amount, '#4ade80', false);
@@ -625,17 +944,26 @@
         R.shakeIt(4);
         if (A) A.play('sigil');
         break;
-      case 'chain':
+      case 'chain': {
         G.chainCount += 1;
+        if (typeof ev.fromX === 'number') {
+          var fromC = tilePx(ev.fromX, ev.fromY);
+          spawnArc(fromC.x, fromC.y, c.x, c.y, elColor);
+        }
+        startHitStop(0.06, 3.5);
         R.burst(c.x, c.y - 16, elColor, 24, 250);
         R.floater(c.x, c.y - 78, 'CHAIN -' + (ev.dmg || 2), '#ffd23e', true);
         if (A) A.play('chain', { count: 2 + G.chainCount });
         break;
+      }
       case 'death':
+        if (G.dying[ev.unitId]) G.dying[ev.unitId].started = true;
         R.burst(c.x, c.y - 26, side === 'hero' ? '#ff5c7a' : '#c9d4ea', 34, 300);
+        spawnDirectional(c.x, c.y, side === 'hero' ? -1 : 1, -0.4,
+          side === 'hero' ? '#ff5c7a' : '#c9d4ea', 20);
         R.floater(c.x, c.y - 80, side === 'hero' ? 'DOWN!' : 'SLAIN',
           side === 'hero' ? '#ff5c7a' : '#ffffff', true);
-        R.shakeIt(5);
+        startHitStop(0.09, 5);
         if (A) A.play('death');
         break;
       case 'push': if (A) A.play('push'); break;
@@ -706,7 +1034,87 @@
         G.flash[ev.unitId] = nowSec() + 0.22;
         break;
       case 'move': if (A) A.play('step'); break;
-      default: break;
+      case 'pull':
+        R.floater(c.x, c.y - 72, 'CHAINED!', '#c9d4ea', true);
+        spawnDirectional(c.x, c.y, -1, 0, '#c9d4ea', 12);
+        if (A) A.play('push');
+        break;
+      case 'rage': case 'enrage': case 'snowball':
+        R.floater(c.x, c.y - 76,
+          'RAGE +2 DMG' + (ev.rageStacks ? ' (' + ev.rageStacks + '/2)' : ''),
+          '#ff5c7a', true);
+        R.burst(c.x, c.y - 30, '#ff5c7a', 20, 240);
+        startHitStop(0.06, 4);
+        if (A) A.play('heavyHit');
+        break;
+      case 'chainImmune': case 'unchained': case 'immune':
+        R.floater(c.x, c.y - 70, 'UNCHAINED', '#c084fc', false);
+        if (A) A.play('block');
+        break;
+      case 'cleanse':
+        R.floater(c.x, c.y - 70, 'CLEANSED', '#4ade80', false);
+        R.burst(c.x, c.y - 26, '#4ade80', 16, 160);
+        if (A) A.play('heal');
+        break;
+      case 'swap': case 'swapStep':
+        R.floater(c.x, c.y - 72, 'SWAP STEP', '#c084fc', false);
+        R.burst(c.x, c.y - 24, '#c084fc', 14, 180);
+        if (A) A.play('paint');
+        break;
+      case 'detonate':
+        R.burst(c.x, c.y - 16, elColor, 30, 280);
+        R.floater(c.x, c.y - 74, 'DETONATE', elColor, true);
+        startHitStop(0.06, 3.5);
+        if (A) A.play('sigil');
+        break;
+      case 'backdraft':
+        R.floater(c.x, c.y - 72, 'BACKDRAFT', '#ff7a2a', true);
+        spawnDirectional(c.x, c.y, 1, 0, '#ff7a2a', 18);
+        if (A) A.play('sigil');
+        break;
+      case 'bloodLedger':
+        R.floater(c.x, c.y - 70, 'BLOOD LEDGER +3 BLK', '#ff8fb8', false);
+        break;
+      case 'graveTithe':
+        R.floater(c.x, c.y - 70, 'GRAVE TITHE +2 BLK', '#c9d4ea', false);
+        break;
+      case 'vigil': case 'vigilCandle':
+        R.floater(c.x, c.y - 70, 'VIGIL +3 BLK', '#ffe1a1', false);
+        break;
+      case 'metronome':
+        R.floater(c.x, c.y - 70, 'METRONOME CD -1', '#ffe14d', false);
+        if (A) A.play('chain', { count: 3 });
+        break;
+      case 'shatter': case 'shatterplate':
+        R.floater(c.x, c.y - 70, 'SHATTERPLATE', '#ffb02e', false);
+        spawnDirectional(c.x, c.y, 1, 0.3, '#ffb02e', 14);
+        break;
+      case 'longFuse':
+        R.floater(c.x, c.y - 70, 'LONG FUSE', '#ffe14d', false);
+        break;
+      case 'pushImmune':
+        R.floater(c.x, c.y - 66, 'IRON BOOTS', '#7dd3fc', false);
+        break;
+      case 'intentWeakened':
+        R.floater(c.x, c.y - 66, 'INTENT -2', '#59e3ff', false);
+        break;
+      case 'emberPaint':
+        R.burst(c.x, c.y + 6, '#ff7a2a', 8, 110);
+        break;
+      case 'spawnDelayed':
+        R.floater(c.x, c.y - 60, 'DELAYED', '#ff8fb8', false);
+        break;
+      case 'spawnDropped':
+        R.floater(c.x, c.y - 60, 'NO ROOM', '#9aa7bf', false);
+        break;
+      case 'rewardChosen': if (A) A.play('reward'); break;
+      default:
+        /* unknown proc events from newer logic still read on screen */
+        if (ev.name && ev.unitId) {
+          R.floater(c.x, c.y - 70, String(ev.name).toUpperCase(),
+            '#ffe1a1', false);
+        }
+        break;
     }
   }
   function findBellTile() {
@@ -724,17 +1132,58 @@
        already-final state does not teleport while events play. */
     var seenMove = {};
     events.forEach(function (ev) {
-      if ((ev.type === 'move' || ev.type === 'push') && ev.from &&
+      if ((ev.type === 'move' || ev.type === 'push' || ev.type === 'pull' ||
+          ev.type === 'swap' || ev.type === 'swapStep') && ev.from &&
           !seenMove[ev.unitId]) {
         seenMove[ev.unitId] = true;
         G.overrides[ev.unitId] = tilePx(ev.from.x, ev.from.y);
       }
+      if (ev.type === 'swap' && ev.targetId && ev.to && !seenMove[ev.targetId]) {
+        seenMove[ev.targetId] = true;
+        G.overrides[ev.targetId] = tilePx(ev.to.x, ev.to.y);
+      }
       if (ev.type === 'spawn') G.hidden[ev.unitId] = true;
+      if (ev.type === 'death') {
+        /* state is already final (alive=false); register the corpse so
+           render can keep drawing it until the death event plays */
+        var du = unitById(ev.unitId);
+        var dc = G.posCache[ev.unitId] || {};
+        G.dying[ev.unitId] = {
+          kind: ev.kind || (du && du.kind) || dc.kind,
+          side: ev.side || (du && du.side) || dc.side,
+          x: typeof ev.x === 'number' ? ev.x : dc.x,
+          y: typeof ev.y === 'number' ? ev.y : dc.y,
+          t: 0, ttl: 0.4, started: false, alpha: 1, rot: 0 };
+      }
     });
     G.chainCount = 0;
     G.queue.push({ events: events, cb: cb || null, idx: 0 });
   }
+  function restorePreposition(job, uid) {
+    /* if a later event in this job moves uid, put its override back at
+       that move's from-tile instead of teleporting to the final tile */
+    for (var i = job.idx; i < job.events.length; i++) {
+      var e = job.events[i];
+      if (e.unitId === uid && e.from &&
+          (e.type === 'move' || e.type === 'push' || e.type === 'pull' ||
+           e.type === 'swap' || e.type === 'swapStep')) {
+        G.overrides[uid] = tilePx(e.from.x, e.from.y);
+        return;
+      }
+    }
+    delete G.overrides[uid];
+  }
   function updateAnimation(dt) {
+    /* hit-stop: freeze the queue briefly, then release the shake.
+       Click-to-speed (animSpeed 3) shortens it like everything else. */
+    if (G.hitStop > 0) {
+      G.hitStop -= dt * G.animSpeed;
+      if (G.hitStop <= 0 && G.pendingShake) {
+        if (R) R.shakeIt(G.pendingShake);
+        G.pendingShake = 0;
+      }
+      return;
+    }
     if (!G.anim) {
       var job = G.queue[0];
       if (!job) { G.animSpeed = 1; return; }
@@ -742,38 +1191,275 @@
         G.queue.shift();
         G.overrides = {};
         G.hidden = {};
+        G.dying = {};
         if (job.cb) job.cb();
         return;
       }
       var ev = job.events[job.idx++];
       G.anim = { ev: ev, t: 0, dur: eventDuration(ev), job: job };
       playEventFx(ev);
-      if (ev.type === 'move' || ev.type === 'push') {
+      if (ev.type === 'move' || ev.type === 'push' || ev.type === 'pull' ||
+          ev.type === 'swap' || ev.type === 'swapStep') {
         var pts = [ev.from].concat(ev.path && ev.path.length ? ev.path : [ev.to]);
         G.anim.points = pts.filter(Boolean).map(function (p) {
           return tilePx(p.x, p.y);
         });
+        if (ev.type === 'swap' && ev.targetId && ev.from && ev.to) {
+          G.anim.targetPoints = [tilePx(ev.to.x, ev.to.y),
+            tilePx(ev.from.x, ev.from.y)];
+        }
       }
     }
     var anim = G.anim;
     anim.t += dt * G.animSpeed;
     var frac = anim.dur > 0 ? Math.min(1, anim.t / anim.dur) : 1;
+    var ev2 = anim.ev;
     if (anim.points && anim.points.length > 1) {
       var segFloat = frac * (anim.points.length - 1);
       var seg = Math.min(anim.points.length - 2, Math.floor(segFloat));
       var segFrac = segFloat - seg;
       var a = anim.points[seg], b = anim.points[seg + 1];
       var ease = segFrac * segFrac * (3 - 2 * segFrac);
-      G.overrides[anim.ev.unitId] = {
+      if (anim.targetPoints) {
+        var ta = anim.targetPoints[0], tb = anim.targetPoints[1];
+        G.overrides[ev2.targetId] = {
+          x: ta.x + (tb.x - ta.x) * ease,
+          y: ta.y + (tb.y - ta.y) * ease - Math.sin(segFrac * Math.PI) * 7,
+          rot: 0, sx: 1, sy: 1.03 };
+      }
+      G.overrides[ev2.unitId] = {
         x: a.x + (b.x - a.x) * ease,
-        y: a.y + (b.y - a.y) * ease - Math.sin(segFrac * Math.PI) * 7
+        y: a.y + (b.y - a.y) * ease - Math.sin(segFrac * Math.PI) * 7,
+        /* lean into the travel direction, stretch a touch */
+        rot: reducedMotion ? 0 : Math.max(-0.09,
+          Math.min(0.09, (b.x - a.x) * 0.0012)),
+        sx: 1, sy: reducedMotion ? 1 : 1.03
       };
+    } else if (!reducedMotion && ev2.unitId &&
+        (ev2.type === 'attack' || ev2.type === 'skill')) {
+      /* anticipation pull-back, then lunge toward the target, settle */
+      var actor = unitById(ev2.unitId);
+      var home = actor ? tilePx(actor.x, actor.y)
+        : (G.posCache[ev2.unitId]
+          ? tilePx(G.posCache[ev2.unitId].x, G.posCache[ev2.unitId].y)
+          : null);
+      var tgtUnit = ev2.targetId ? unitById(ev2.targetId) : null;
+      var tgt = tgtUnit ? tilePx(tgtUnit.x, tgtUnit.y)
+        : (typeof ev2.x === 'number' ? tilePx(ev2.x, ev2.y) : null);
+      if (home && tgt && (tgt.x !== home.x || tgt.y !== home.y)) {
+        var dx = tgt.x - home.x, dy = tgt.y - home.y;
+        var dist = Math.sqrt(dx * dx + dy * dy) || 1;
+        var reach = Math.min(34, dist * 0.38);
+        var off;
+        if (frac < 0.32) {           /* wind up */
+          var w = frac / 0.32;
+          off = -11 * (w * w);
+        } else if (frac < 0.62) {    /* strike */
+          var k = (frac - 0.32) / 0.3;
+          off = -11 + (reach + 11) * (1 - Math.pow(1 - k, 3));
+        } else {                     /* recover */
+          var r = (frac - 0.62) / 0.38;
+          off = reach * (1 - r * r * (3 - 2 * r));
+        }
+        G.overrides[ev2.unitId] = {
+          x: home.x + dx / dist * off,
+          y: home.y + dy / dist * off,
+          rot: Math.max(-0.12, Math.min(0.12, dx / dist * off * 0.004)),
+          sx: 1 + Math.max(0, off) * 0.002, sy: 1 - Math.max(0, off) * 0.0015,
+          face: dx < 0 ? -1 : 1
+        };
+      } else if (home) {             /* self skill: swell pulse */
+        var pulse = Math.sin(frac * Math.PI);
+        G.overrides[ev2.unitId] = { x: home.x, y: home.y - pulse * 4,
+          sx: 1 + pulse * 0.1, sy: 1 + pulse * 0.12, rot: 0 };
+      }
+    } else if (!reducedMotion && ev2.unitId &&
+        (ev2.type === 'damage' || ev2.type === 'crash' ||
+         ev2.type === 'sigilTrigger')) {
+      /* victim squash, decaying over the event */
+      var victim = unitById(ev2.unitId);
+      var vt = eventTile(ev2);
+      var vc = tilePx(vt.x, vt.y);
+      var sq = Math.sin(Math.min(1, frac * 1.15) * Math.PI);
+      if (victim || ev2.type === 'damage') {
+        G.overrides[ev2.unitId] = { x: vc.x, y: vc.y + sq * 3,
+          sx: 1 + sq * 0.16, sy: 1 - sq * 0.15, rot: sq * 0.05 };
+      }
+    } else if (ev2.type === 'death' && ev2.unitId) {
+      /* 0.4s topple + fade (render applies rot/alpha via ui.dying and
+         the override; main also draws a fading ring in the overlay) */
+      var dtile = eventTile(ev2);
+      var dc2 = tilePx(dtile.x, dtile.y);
+      var fall = reducedMotion ? 1 : frac * frac;
+      var dirSign = ev2.side === 'hero' ? -1 : 1;
+      G.overrides[ev2.unitId] = { x: dc2.x + dirSign * fall * 16,
+        y: dc2.y + fall * 10, rot: dirSign * fall * 1.25,
+        alpha: 1 - frac, sx: 1, sy: 1 - fall * 0.25 };
+      if (G.dying[ev2.unitId]) {
+        G.dying[ev2.unitId].t = frac * 0.4;
+        G.dying[ev2.unitId].alpha = 1 - frac;
+        G.dying[ev2.unitId].rot = dirSign * fall * 1.25;
+      }
     }
     if (frac >= 1) {
-      if (anim.ev.type === 'move' || anim.ev.type === 'push') {
-        delete G.overrides[anim.ev.unitId];
+      if (ev2.unitId && (anim.points || ev2.type === 'attack' ||
+          ev2.type === 'skill' || ev2.type === 'damage' ||
+          ev2.type === 'crash' || ev2.type === 'sigilTrigger' ||
+          ev2.type === 'death')) {
+        restorePreposition(anim.job, ev2.unitId);
+        if (anim.targetPoints && ev2.targetId) {
+          restorePreposition(anim.job, ev2.targetId);
+        }
       }
+      if (ev2.type === 'death') delete G.dying[ev2.unitId];
       G.anim = null;
+    }
+  }
+
+  /* overlay fx main draws itself after render: directional particles,
+     chain arcs, HP ghosts, dying rings, preview chip, move ghost.
+     These do not depend on render support; squash/rot/alpha ride the
+     overrides for render to apply to the figures. */
+  function drawOverlay(dt, ui) {
+    var frozen = G.hitStop > 0 ? 0.12 : 1;
+    var step = dt * frozen;
+    var i, p;
+    for (i = G.fxParticles.length - 1; i >= 0; i--) {
+      p = G.fxParticles[i];
+      p.life += step;
+      if (p.life >= p.ttl) { G.fxParticles.splice(i, 1); continue; }
+      p.x += p.vx * step; p.y += p.vy * step;
+      p.vy += 460 * step; p.vx *= (1 - 2.4 * step);
+      ctx.globalAlpha = 1 - p.life / p.ttl;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    for (i = G.fxArcs.length - 1; i >= 0; i--) {
+      var arc = G.fxArcs[i];
+      arc.life += step;
+      if (arc.life >= arc.ttl) { G.fxArcs.splice(i, 1); continue; }
+      var af = 1 - arc.life / arc.ttl;
+      ctx.save();
+      ctx.globalAlpha = af;
+      ctx.strokeStyle = arc.color;
+      ctx.lineWidth = 3.4;
+      ctx.shadowColor = arc.color;
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      arc.pts.forEach(function (pt, pi) {
+        if (pi === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.restore();
+    }
+    /* HP ghost: white segment draining from pre-hit HP to current */
+    Object.keys(G.hpGhosts).forEach(function (uid) {
+      var g = G.hpGhosts[uid];
+      g.t += dt;
+      if (g.t >= g.ttl) { delete G.hpGhosts[uid]; return; }
+      var c = tilePx(g.x, g.y);
+      var barW = g.boss ? 150 : 78;
+      var barX = c.x - barW / 2;
+      var barY = c.y + 38 + (g.boss ? 17 : 12);
+      var barH = g.boss ? 17 : 11;
+      var drain = g.fromHp + (g.toHp - g.fromHp) *
+        Math.min(1, g.t / (g.ttl * 0.75));
+      var x0 = barX + barW * Math.max(0, g.toHp) / g.maxHp;
+      var x1 = barX + barW * Math.max(0, drain) / g.maxHp;
+      if (x1 > x0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.fillRect(x0, barY, x1 - x0, barH);
+      }
+    });
+    /* dying ring + cross, fading with the topple */
+    Object.keys(G.dying).forEach(function (uid) {
+      var d = G.dying[uid];
+      if (!d.started || typeof d.x !== 'number') return;
+      var c = tilePx(d.x, d.y);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, d.alpha != null ? d.alpha : 1) * 0.8;
+      ctx.strokeStyle = d.side === 'hero' ? '#ff5c7a' : '#c9d4ea';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y + 40, 38, 12, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(c.x - 13, c.y - 52); ctx.lineTo(c.x + 13, c.y - 26);
+      ctx.moveTo(c.x + 13, c.y - 52); ctx.lineTo(c.x - 13, c.y - 26);
+      ctx.stroke();
+      ctx.restore();
+    });
+    if (!ui) return;
+    /* move ghost: path dots + sigil diamond on the landing tile */
+    if (ui.movePreview) {
+      var mp = ui.movePreview;
+      var elColor = ELEMENT_COLORS[mp.element] || '#ffb02e';
+      ctx.save();
+      mp.path.forEach(function (pt, pi) {
+        if (pi === 0) return;
+        var c = tilePx(pt.x, pt.y);
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.beginPath();
+        ctx.arc(c.x, c.y + 30, pi === mp.path.length - 1 ? 5 : 3.6,
+          0, Math.PI * 2);
+        ctx.fill();
+      });
+      var lc = tilePx(mp.x, mp.y);
+      ctx.strokeStyle = elColor;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(lc.x, lc.y - 30); ctx.lineTo(lc.x + 30, lc.y);
+      ctx.lineTo(lc.x, lc.y + 30); ctx.lineTo(lc.x - 30, lc.y);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = elColor;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      if (mp.element) {
+        ctx.font = '900 12px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(5,6,12,0.9)';
+        ctx.strokeText(mp.element + ' SIGIL', lc.x, lc.y + 44);
+        ctx.fillStyle = elColor;
+        ctx.fillText(mp.element + ' SIGIL', lc.x, lc.y + 44);
+      }
+      ctx.restore();
+    }
+    /* non-lethal preview chip (lethal gets the render banner+chips) */
+    if (ui.preview && !ui.preview.lethal) {
+      var pv = ui.preview;
+      var pc = tilePx(pv.x, pv.y);
+      var label = pv.text + (pv.sub ? '  ·  ' + pv.sub : '');
+      ctx.save();
+      ctx.font = '900 15px "Segoe UI", system-ui, sans-serif';
+      var tw = ctx.measureText(label).width + 26;
+      var cxp = Math.max(tw / 2 + 6, Math.min(848 - tw / 2, pc.x));
+      var cyp = Math.max(76, pc.y - 104);
+      ctx.fillStyle = 'rgba(12,9,6,0.92)';
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(cxp - tw / 2, cyp - 15, tw, 30, 15);
+      else ctx.rect(cxp - tw / 2, cyp - 15, tw, 30);
+      ctx.fill();
+      ctx.strokeStyle = pv.healTotal > 0 && !pv.total ? '#4ade80' : '#ffb02e';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, cxp, cyp + 0.5);
+      ctx.restore();
     }
   }
 
@@ -784,7 +1470,7 @@
     A.setDanger(danger && G.screen === 'battle');
   }
   function adoptState(newState, events, cb) {
-    G.state = newState;
+    setState(newState);
     refreshPosCache();
     save();
     enqueue(events, function () {
@@ -859,7 +1545,7 @@
       return ev.type === 'invalid';
     });
     if (invalid) return;
-    G.state = res.state;
+    setState(res.state);
     refreshPosCache();
     save();
     enqueue(res.events, stepEnemies);
@@ -868,7 +1554,7 @@
     if (!G.state || phase() !== 'enemy') { finishEnemyPhase(); return; }
     var res;
     try { res = L.enemyStep(G.state); } catch (e) { finishEnemyPhase(); return; }
-    G.state = res.state;
+    setState(res.state);
     refreshPosCache();
     save();
     enqueue(res.events, function () {
@@ -901,7 +1587,7 @@
   function newRun() {
     if (!L) return;
     var seed = (Date.now() % 2147483647) >>> 0;
-    G.state = L.startBattle(L.createRun(seed), 0);
+    setState(L.startBattle(L.createRun(seed), 0));
     G.screen = 'battle';
     G.lethal = null;
     G.ledgerMini = null;
@@ -917,7 +1603,7 @@
   function continueRun() {
     var state = loadSave();
     if (!state) { newRun(); return; }
-    G.state = state;
+    setState(state);
     G.screen = screenForPhase();
     refreshPosCache();
     var first = actionableHeroes()[0];
@@ -934,7 +1620,7 @@
     }
     if (phase() !== 'campaign') return;
     var idx = G.state.nextMapIndex || 0;
-    G.state = L.startBattle(G.state, idx);
+    setState(L.startBattle(G.state, idx));
     G.screen = 'battle';
     refreshPosCache();
     var first = actionableHeroes()[0];
@@ -1145,7 +1831,7 @@
     if (key === 'Tab') { selectNextHero(ev.shiftKey ? -1 : 1); return; }
     if (key === 'e' || key === 'E' || key === ' ') { endTurn(); return; }
     var num = parseInt(key, 10);
-    if (num >= 1 && num <= 4) {
+    if (num >= 1 && num <= 5) {
       var sel = unitById(G.selectedId);
       var acts = actionsFor(sel);
       if (acts[num - 1] && !acts[num - 1].disabled) armAction(acts[num - 1].id);
@@ -1197,13 +1883,14 @@
     if (!L) return false;
     var state;
     if (name === 'boss') {
-      state = L.startBattle(L.createRun(20261214), 8);
-      /* Spread across the centre row so no figure or ledger box hides
-         another unit; every intent below is in real range and the
+      state = L.startBattle(L.createRun(20261214), 11);
+      /* Three intents only, spread across the centre row so nothing
+         hides another unit; every intent is in real range and the
          forecast simulation lands exactly the chip damage:
-         E1 boss 8 = Skirmisher IN 8, E2 hexer 3 (high ground) = Pyre
-         IN 3, E3 mortar 4 + E4 skitter 3 = Mender IN 7, E5 husk 4 =
-         Warden IN 4. refreshIntentDamage derives the chip numbers. */
+         E1 boss 8 = Skirmisher IN 8, E2 hexer (high ground) = Pyre,
+         E3 husk 4 = Warden IN 4. refreshIntentDamage derives the
+         chip numbers. Two sigils, no ledger floater: the board and
+         the forecast panel carry the shot. */
       stageUnit(state, 'warden', 3, 4, 20, 8);
       stageUnit(state, 'pyre', 0, 4, 13, 0);
       stageUnit(state, 'mender', 5, 4, 16, 4);
@@ -1220,32 +1907,26 @@
         return u.side === 'hero' || u === boss;
       });
       var hexer = stageEnemy(state, template, 'hexer', 1, 2, 12, 'e92');
-      var mortar = stageEnemy(state, template, 'mortar', 8, 4, 12, 'e93');
-      var skitter = stageEnemy(state, template, 'skitter', 6, 4, 8, 'e94');
       var husk = stageEnemy(state, template, 'husk', 2, 4, 11, 'e95');
       stageIntent(boss, 'skirmisher', { x: 5, y: 2 }, 8, { push: 1 });
       stageIntent(hexer, 'pyre', { x: 0, y: 4 }, 2);
-      stageIntent(mortar, null, { x: 5, y: 4 }, 4, { aoe: true });
-      stageIntent(skitter, 'mender', { x: 5, y: 4 }, 3);
       stageIntent(husk, 'warden', { x: 3, y: 4 }, 4);
       if (L.refreshIntentDamage) L.refreshIntentDamage(state);
       stageSigils(state, [
-        [4, 1, 'BURN', 'pyre'], [2, 3, 'FROST', 'warden'],
-        [6, 3, 'SHOCK', 'skirmisher'], [4, 5, 'WARD', 'mender'],
-        [7, 3, 'FROST', 'warden']
+        [4, 1, 'BURN', 'pyre'], [6, 3, 'SHOCK', 'skirmisher']
       ]);
       state.round = 4;
       state.relics = ['emberHeart', 'stormCoil', 'bellRope'];
-      state.ledger = { rounds: 31, damageDealt: 386, damageTaken: 174,
-        sigilsSprung: 29, chains: 14, kills: 41, heals: 58,
-        mapsCleared: 8, heroesDowned: 2 };
-      state.score = 11385;
-      G.state = state;
+      /* 11 maps cleared on the way to battle 12; score follows the
+         ledger formula (maps*1000 + kills*60 + sigils*25 + chains*40
+         + dealt*2 - taken*3 - rounds*10 - downed*150 = 15,640) */
+      state.ledger = { rounds: 42, damageDealt: 520, damageTaken: 230,
+        sigilsSprung: 38, chains: 19, kills: 55, heals: 74,
+        mapsCleared: 11, heroesDowned: 2 };
+      state.score = 15640;
+      setState(state);
       G.screen = 'battle';
-      G.ledgerMini = [
-        ['Score', '11,385'], ['Damage dealt', 386], ['Sigils sprung', 29],
-        ['Chains', 14], ['Enemies slain', 41]
-      ];
+      G.ledgerMini = null;
       refreshPosCache();
       select('warden', true);
       G.coachMsg = 'Bellkeeper 38/60, past the first TOLL — ' +
@@ -1254,24 +1935,32 @@
       return true;
     }
     if (name === 'map') {
-      state = L.startBattle(L.createRun(20261214), 3);
+      /* Act I is battles 1-4 (Hookyard last), so the map shot sits
+         before battle 5 with 4 maps cleared */
+      state = L.startBattle(L.createRun(20261214), 4);
       state.phase = 'campaign';
-      state.mapIndex = 2;
-      state.nextMapIndex = 3;
+      state.mapIndex = 3;
+      state.nextMapIndex = 4;
+      if (L.MAPS && L.MAPS[3]) {
+        state.mapName = L.MAPS[3].name;  /* last cleared: The Hookyard */
+        state.act = L.MAPS[3].act;
+      }
       state.units = [];
       state.party[0].hp = 21; state.party[1].hp = 14;
       state.party[2].hp = 20; state.party[3].hp = 11;
       state.relics = ['emberHeart', 'ironBoots', 'warDrum'];
-      state.ledger.mapsCleared = 3;
-      G.state = state;
+      state.ledger.mapsCleared = 4;
+      setState(state);
       G.screen = 'map';
-      G.coachMsg = 'Act II begins: Spitter Roost. Hero HP and relics carry over.';
+      G.coachMsg = 'Act II begins: ' +
+        ((L.MAPS && L.MAPS[4] && L.MAPS[4].name) || 'the next bell') +
+        ', battle 5 of 12. Hero HP and relics carry over.';
       G.coachUntil = Infinity;
       return true;
     }
     if (name === 'reward') {
-      /* after Battle 3 (Gate Run): Ember Heart + Iron Boots owned, so
-         relic cards read 2 -> 3, matching the Battle 4 map screen */
+      /* after Battle 3: Ember Heart + Iron Boots owned, so relic
+         cards read 2 -> 3; the map shot (before battle 5) owns 3 */
       state = L.startBattle(L.createRun(20261214), 2);
       state.phase = 'reward';
       state.units = [];
@@ -1289,10 +1978,10 @@
         { id: 'relic:warDrum', type: 'relic', relicId: 'warDrum',
           name: L.RELICS.warDrum.name, desc: L.RELICS.warDrum.desc }
       ];
-      G.state = state;
+      setState(state);
       G.screen = 'reward';
       G.lethal = null;
-      G.coachMsg = 'The Gate Run is quiet. Pick 1 of 3 rewards.';
+      G.coachMsg = state.mapName + ' is quiet. Pick 1 of 3 rewards.';
       G.coachUntil = Infinity;
       return true;
     }
@@ -1321,28 +2010,28 @@
     /* only two intents on the cover, E1 and E2, clear of the chips */
     stageIntent(brute, 'warden', { x: 3, y: 2 }, 7, { push: 1 });
     stageIntent(husk2, 'skirmisher', { x: 7, y: 5 }, 4);
+    /* only the four sigils the lethal chain actually springs */
     stageSigils(state, [
       [5, 2, 'WARD', 'mender'], [6, 2, 'BURN', 'pyre'],
-      [7, 2, 'FROST', 'warden'], [6, 3, 'SHOCK', 'skirmisher'],
-      [1, 1, 'SHOCK', 'skirmisher'], [8, 1, 'FROST', 'warden']
+      [7, 2, 'FROST', 'warden'], [6, 3, 'SHOCK', 'skirmisher']
     ]);
     state.round = 3;
     if (L.refreshIntentDamage) L.refreshIntentDamage(state);
-    state.pendingSpawns = [{ round: 4, kind: 'husk', x: 4, y: 6 }];
+    state.pendingSpawns = [];
     state.party[0].hp = 22; state.party[1].hp = 16;
     state.party[2].hp = 18; state.party[3].hp = 15;
     state.relics = ['emberHeart'];
     state.ledger = { rounds: 5, damageDealt: 71, damageTaken: 24,
       sigilsSprung: 8, chains: 3, kills: 6, heals: 7,
       mapsCleared: 1, heroesDowned: 0 };
-    G.state = state;
+    setState(state);
     G.screen = 'battle';
     refreshPosCache();
-    /* Warden has not moved or acted: real move + attack highlights show */
+    /* shotClean suppresses move highlights / attack crosshair */
     select('warden', true);
     G.lethal = {
       text: 'LETHAL -18',
-      sub: 'MACE 5 + WARD 2 + BURN 7 + CHAIN 2 + CHAIN 2 = 18',
+      sub: '5 + 2 + 7 + 2 + 2 = 18',
       path: [{ x: 4, y: 2 }, { x: 5, y: 2 }, { x: 6, y: 2 }, { x: 7, y: 2 }],
       chips: [
         { x: 4, y: 2, dx: 34, dy: -104, n: 1, label: 'MACE', value: 5,
@@ -1357,8 +2046,8 @@
           color: '#ffe14d' }
       ]
     };
-    G.coachMsg = 'Shove the Brute east: Mace 5 + Ward 2 + Burn 7 ' +
-      '(4 + 1 Pyre + 2 Ember Heart) + chains 2 + 2 = 18. Exactly lethal.';
+    G.coachMsg = 'Shove the Brute east through Ward, Burn and both ' +
+      'chains — exactly lethal.';
     G.coachUntil = Infinity;
     return true;
   }
@@ -1390,7 +2079,7 @@
       if (saved) {
         G.hasSave = true;
         G.saveSummary = saveSummaryFor(saved);
-        G.state = saved;
+        setState(saved);
         G.screen = screenForPhase();
         refreshPosCache();
         var first = actionableHeroes()[0];
@@ -1399,7 +2088,7 @@
       } else {
         G.screen = 'title';
         /* backdrop state so title coach/forecast code paths stay warm */
-        G.state = L.createRun(20261214);
+        setState(L.createRun(20261214));
       }
     }
     G.started = true;
@@ -1410,6 +2099,7 @@
       updateAnimation(dt);
       var view = buildView(t / 1000);
       R.draw(ctx, view);
+      drawOverlay(dt, view.ui);
       lastButtons = view.ui.buttons;
       if (!globalThis.__sigilfallReady) globalThis.__sigilfallReady = true;
       requestAnimationFrame(frame);
