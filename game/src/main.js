@@ -760,7 +760,11 @@
         var tgtName = sel.intent.targetId === 'bell' ? 'the bell'
           : ((unitById(sel.intent.targetId) || {}).name || 'a hero');
         intentLine = 'Intent: hits ' + tgtName + ' for exactly ' +
-          (contrib ? contrib.total : sel.intent.dmg) +
+          (contrib && contrib.targets
+            ? contrib.targets.reduce(function (sum, t) {
+                return sum + (t.unitId === sel.intent.targetId ? t.dmg : 0);
+              }, 0)
+            : (contrib ? contrib.total : sel.intent.dmg)) +
           ' (forecast-simulated)' +
           (sel.intent.pull ? ', then pulls 1' : '') +
           (sel.intent.push ? ', then pushes ' + sel.intent.push : '') + '.';

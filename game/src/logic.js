@@ -846,6 +846,7 @@
         var spot = freeTileNear(state, boss, 3);
         if (!spot) return;
         var u = makeUnit(state, kind, 'enemy', spot.x, spot.y);
+        if (state.phase === 'enemy') u.enemyActedRound = state.round;
         state.units.push(u);
         summoned.push(u);
         events.push({ type: 'spawn', unitId: u.uid, kind: kind,
@@ -862,7 +863,8 @@
       // Paint ember tiles around the boss.
       DIRS.forEach(function (d) {
         var x = boss.x + d[0] * 2, y = boss.y + d[1] * 2;
-        if (inBounds(x, y) && tileAt(state, x, y) === '.') {
+        if (inBounds(x, y) && tileAt(state, x, y) === '.' &&
+            !sigilAt(state, x, y)) {
           setTile(state, x, y, 'E');
           events.push({ type: 'emberPaint', x: x, y: y });
         }
@@ -1581,7 +1583,9 @@
               tileAt(state, x, y) === '#' ||
               !losClear(state, unit, { x: x, y: y })) continue;
           // Backdraft only lights tiles that actually hold a sigil.
-          if (skill.id === 'backdraft' && !sigilAt(state, x, y)) continue;
+          if (skill.id === 'backdraft' &&
+              (!sigilAt(state, x, y) ||
+               sigilAnchored(state, sigilAt(state, x, y)))) continue;
           // Kindling only lights tiles whose cross can take at
           // least one sigil - exactly the doSkill paintable check,
           // so every highlighted tile is a legal use.
@@ -1810,6 +1814,9 @@
           !losClear(state, unit, action)) return false;
       var sigil = sigilAt(state, action.x, action.y);
       if (!sigil) return false; // only a sigil tile can be detonated
+      // A lodestone-anchored sigil cannot spring again this round,
+      // and Backdraft is a springing: it stays held.
+      if (sigilAnchored(state, sigil)) return false;
       emitSkill();
       removeSigil(state, sigil);
       state.ledger.sigilsSprung += 1;
@@ -2565,7 +2572,7 @@
         var out = { x: s.x | 0, y: s.y | 0, element: s.element,
           ownerId: hasOwn(HEROES, s.ownerId) ? s.ownerId : 'warden',
           seq: clamp(s.seq, 0, 100000) | 0 };
-        if (s.anchoredRound != null)
+        if (s.anchoredRound != null && hasRelic(state, 'lodestone'))
           out.anchoredRound = clamp(s.anchoredRound, -1, 99) | 0;
         return out;
       });

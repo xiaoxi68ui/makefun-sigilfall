@@ -158,6 +158,10 @@
     return out;
   }
   function intentTarget(it, state) {
+    /* AoE intents (mortar) telegraph a fixed tile: the blast cross
+       must stay there even after the marked hero walks away. */
+    if (it.aoe && it.targetTile)
+      return { unit: null, tile: { x: it.targetTile.x, y: it.targetTile.y } };
     var tid = it.targetId || it.targetUnitId;
     if (tid) {
       var us = units(state);
@@ -2204,8 +2208,10 @@
           ctx.beginPath(); ctx.arc(c.x, c.y + 26, 4.4, 0, Math.PI * 2); ctx.fill();
         });
       }
-      var isPull = String(it.type || '').toLowerCase().indexOf('pull') >= 0 ||
-        it.pull != null || kindOf(src) === 'chainhook';
+      var isPull = it.type === 'attack' &&
+        (String(it.type || '').toLowerCase().indexOf('pull') >= 0 ||
+         (typeof it.pull === 'number' && it.pull > 0) ||
+         kindOf(src) === 'chainhook');
       if (it.type && it.type !== 'attack' && !isPull) return;
       if (it.cancelled) return;
       if (isAoe) {
@@ -2264,14 +2270,24 @@
       ctx.strokeStyle = '#ffd7ea'; ctx.lineWidth = 2; ctx.stroke();
       text(ctx, 'E' + num, a.x - 34, a.y - 33.4, '900 11.5px ' + SANS, '#ffffff', 'center');
       /* one decision pill at the arrow midpoint: "E1 \u00b7 9" (the DMG
-         word is dropped; chips on one hero sum to forecast IN).
+         word is dropped; chip = damage to the marked target).
          Chainhook shows its pull instead: "E2 \u00b7 PULL 1". */
       var contrib = null;
       ((ui && ui.forecastPerEnemy) || []).forEach(function (pe) {
         if (pe.enemyId === idOf(src)) contrib = pe;
       });
-      var chipDmg = contrib ? (contrib.total != null ? contrib.total
-        : (contrib.dmg || 0) + (contrib.bellDmg || 0)) : dmg;
+      var chipDmg = dmg;
+      if (contrib && contrib.targets) {
+        /* damage this enemy will deal to its marked target only;
+           mortar splash on neighbours and bell damage belong to
+           their own rows, so the chip reconciles with the arrow */
+        chipDmg = contrib.targets.reduce(function (sum, t) {
+          return sum + (t.unitId === it.targetId ? t.dmg : 0);
+        }, 0);
+      } else if (contrib) {
+        chipDmg = contrib.total != null ? contrib.total
+          : (contrib.dmg || 0) + (contrib.bellDmg || 0);
+      }
       var chipText = isPull
         ? 'E' + num + ' \u00b7 ' + (chipDmg != null ? chipDmg + ' ' : '') +
           'PULL ' + (typeof it.pull === 'number' ? it.pull : 1)
@@ -2620,7 +2636,7 @@
       }
     });
 
-    text(ctx, 'E1, E2\u2026 = enemy number \u00b7 its DMG chips sum to IN',
+    text(ctx, 'E1, E2\u2026 = enemy number \u00b7 chip = damage to its marked target',
       x + w / 2, fy + fcH - 11, '700 10.5px ' + SANS, C.faint, 'center');
 
     /* selected unit card / roster */
