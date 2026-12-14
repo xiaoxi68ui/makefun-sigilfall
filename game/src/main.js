@@ -818,8 +818,10 @@
         /* shotClean: staged shots show no move highlights / attack
            crosshair (suppressed here and flagged for render) */
         shotClean: !!shot,
-        moves: shot ? [] : G.moves,
-        targets: shot ? [] : G.targets,
+        /* staged battle shots keep the real move-range overlay and
+           attack target: screenshots must show moves and ranges */
+        moves: G.moves,
+        targets: G.targets,
         preview: preview,
         movePreview: movePreview,
         armedAction: G.armed,

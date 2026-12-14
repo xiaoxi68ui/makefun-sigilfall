@@ -921,6 +921,10 @@
         if (unit.alive && unit.side === 'enemy' &&
             hasRelic(state, 'anchorChain')) {
           unit.statuses.root = Math.max(unit.statuses.root, 1);
+          if (unit.intent) {
+            unit.intent.path = [];
+            unit.intent.fromTile = { x: unit.x, y: unit.y };
+          }
           events.push({ type: 'anchorRoot', unitId: unit.uid,
             x: unit.x, y: unit.y });
         }
@@ -1099,7 +1103,9 @@
         chained += 1;
         state.ledger.sigilsSprung += 1;
         var dmg = 2 + (sigil.element === 'SHOCK' &&
-          hasRelic(state, 'stormCoil') ? 1 : 0);
+          hasRelic(state, 'stormCoil') ? 1 : 0) +
+          (sigil.element === 'BURN' &&
+          hasRelic(state, 'emberHeart') ? 2 : 0);
         events.push({ type: 'chain', element: sigil.element, x: x, y: y,
           fromX: cur.x, fromY: cur.y, dmg: dmg, ownerId: sigil.ownerId });
         living(state, 'enemy').forEach(function (e) {
@@ -1516,6 +1522,8 @@
       return { x: x + d[0], y: y + d[1] };
     })).some(function (t) {
       if (!inBounds(t.x, t.y) || unitAt(state, t.x, t.y)) return false;
+      var ex = sigilAt(state, t.x, t.y);
+      if (ex && sigilAnchored(state, ex)) return false;
       var tt = tileAt(state, t.x, t.y);
       return tt === '.' || tt === 'H' || tt === 'S' || tt === 'G';
     });
@@ -2070,8 +2078,11 @@
     } else if (e.alive && intent.type === 'attack') {
       events.push({ type: 'whiff', unitId: e.uid, reason: 'stunned' });
     }
-    if (e.statuses.root > 0) e.statuses.root -= 1;
-    if (e.statuses.stun > 0) e.statuses.stun -= 1;
+    /* only statuses held at activation start tick down: a root/stun
+       gained mid-move (FROST step, Anchor crash, SHOCK) locks the
+       NEXT activation, as its text promises */
+    if (rooted && e.statuses.root > 0) e.statuses.root -= 1;
+    if (stunned && e.statuses.stun > 0) e.statuses.stun -= 1;
     checkObjective(state, events);
   }
   function enemyAttack(state, e, intent, events) {
