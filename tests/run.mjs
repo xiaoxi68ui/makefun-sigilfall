@@ -1,6 +1,6 @@
 // SIGILFALL automated tests: node tests/run.mjs
 // Covers data integrity, every hero skill, every enemy kind's intent and
-// activation, sigils/chains/push-crash/block/forecast, all 22 relics,
+// activation, sigils/chains/push-crash/block/forecast, all 24 relics,
 // full-campaign bot playthroughs on several seeds, mid-battle save/resume,
 // corrupt and forged saves, determinism, and all-English/offline scans.
 import { createRequire } from 'node:module';
@@ -34,7 +34,7 @@ function botRound(s) { s = L.greedyBotTurn(s).state; return endRound(s); }
 eq(Object.keys(L.HEROES).length, 4, 'four heroes');
 eq(Object.keys(L.ENEMIES).length, 12, 'eleven enemy kinds plus boss');
 eq(L.MAPS.length, 12, 'twelve maps');
-eq(Object.keys(L.RELICS).length, 22, 'twenty-two relics');
+eq(Object.keys(L.RELICS).length, 24, 'twenty-four relics');
 eq(Object.keys(L.SKILLS).length, 12, 'twelve hero skills');
 for (const [kind, h] of Object.entries(L.HEROES)) {
   ok(h.hp > 0 && h.move > 0 && h.basic.dmg > 0, `hero ${kind} stats`);
@@ -1653,6 +1653,82 @@ const intentAttack = (e, target, from, path = []) => {
     '25 bot battle ends in a sane phase');
 }
 
+
+// ---------- 26. anchorChain / stillwater ----------
+{ // anchorChain: crash roots; no relic, no root
+  for (const [relics,wantRoot] of [[[],0],[['anchorChain'],1]]) {
+    let s=freshBattle(0); s.relics=relics;
+    const w=hero(s,'warden'),e=enemies(s)[0];
+    w.x=2;w.y=3;e.x=3;e.y=3;e.hp=40;e.maxHp=40; // wall at 4,3
+    const r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e.uid});
+    const e2=r.state.units.find(u=>u.uid===e.uid);
+    eq(e2.statuses.root,wantRoot,`26 anchorChain root=${wantRoot}`);
+    eq(r.events.some(ev=>ev.type==='anchorRoot'),wantRoot===1,
+      '26 anchorRoot event only with the relic');
+  }
+  // rooted enemy cannot move on its activation; forecast stays exact
+  let s=freshBattle(0); s.relics=['anchorChain'];
+  const w=hero(s,'warden'),e=enemies(s)[0]; killOthers(s,[e]);
+  w.x=2;w.y=3;e.x=3;e.y=3;e.hp=40;e.maxHp=40;
+  hero(s,'pyre').x=0;hero(s,'pyre').y=6;
+  hero(s,'mender').x=8;hero(s,'mender').y=6;
+  hero(s,'skirmisher').x=8;hero(s,'skirmisher').y=0;
+  let r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e.uid});
+  s=r.state;
+  const eNow=s.units.find(u=>u.uid===e.uid);
+  eq(eNow.statuses.root,1,'26 crash left the enemy rooted');
+  // intent wants it to chase the Pyre across the board
+  const py=hero(s,'pyre');
+  intentAttack(eNow,py,{x:1,y:5},[{x:3,y:4},{x:3,y:5},{x:2,y:5}]);
+  const f=L.forecast(s).heroes.find(h=>h.unitId===py.uid);
+  const pyHp0=py.hp;
+  s=endRound(s);
+  const eAfter=s.units.find(u=>u.uid===e.uid);
+  eq(eAfter.x+','+eAfter.y,'3,3','26 rooted enemy did not move');
+  eq(pyHp0-hero(s,'pyre').hp,f.net,'26 anchor forecast net == actual');
+  eq(eAfter.statuses.root,0,'26 root spent after the activation');
+}
+{ // stillwater: unmoved basic +2; moved basic and skills get nothing
+  const setup=(relics)=>{ const s=freshBattle(0); s.relics=relics;
+    const w=hero(s,'warden'),e=enemies(s)[0]; killOthers(s,[e]);
+    w.x=2;w.y=2;e.x=3;e.y=2;e.hp=40;e.maxHp=40; return [s,w,e]; };
+  { const [s,w,e]=setup(['stillwater']);
+    const r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e.uid});
+    eq(40-r.state.units.find(u=>u.uid===e.uid).hp,7,
+      '26 stillwater unmoved Mace deals 5+2');
+    ok(r.events.some(ev=>ev.type==='stillwater'),
+      '26 stillwater event emitted'); }
+  { const [s,w,e]=setup([]);
+    const r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:e.uid});
+    eq(40-r.state.units.find(u=>u.uid===e.uid).hp,5,
+      '26 no relic, Mace deals 5'); }
+  { const [s,w,e]=setup(['stillwater']);
+    // move first (west), then attack: no bonus
+    let r=L.applyAction(s,{type:'move',unitId:w.uid,x:1,y:2});
+    let s2=r.state; const w2=hero(s2,'warden'),e2=enemies(s2)[0];
+    e2.x=2;e2.y=2;
+    r=L.applyAction(s2,{type:'attack',unitId:w2.uid,targetId:e2.uid});
+    eq(40-r.state.units.find(u=>u.uid===e2.uid).hp,5,
+      '26 stillwater forfeited after moving'); }
+  { const [s,w,e]=setup(['stillwater']);
+    // Bell Slam is a skill: no stillwater bonus (4, push into wall
+    // crash +1 = 5 total, not 7)
+    w.x=2;w.y=3;e.x=3;e.y=3;
+    const r=L.applyAction(s,{type:'skill',unitId:w.uid,
+      skillId:'bellSlam'});
+    eq(40-r.state.units.find(u=>u.uid===e.uid).hp,5,
+      '26 stillwater does not boost skills'); }
+}
+{ // bot plays a battle holding both new relics without softlock
+  let s=freshBattle(5,11); s.relics=['anchorChain','stillwater'];
+  let guard=0;
+  while (s.phase==='player' || s.phase==='enemy') {
+    if (++guard>40) break;
+    s=botRound(s);
+    if (s.phase==='reward' || s.phase==='defeat' || s.phase==='campaign') break;
+  }
+  ok(guard<=40,'26 bot battle with anchor/stillwater terminates');
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) { console.log('Failures:', failures.join(' | ')); process.exit(1); }
