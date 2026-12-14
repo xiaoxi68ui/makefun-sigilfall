@@ -584,7 +584,8 @@
     shatterplate: '#9fd8e8', longFuse: '#ff9a3d', bloodLedger: '#e5484d',
     graveTithe: '#b8c4a8', metronome: '#ffd23e', vigilCandle: '#ffe9b8',
     counterweight: '#f2b33d', thornWard: '#7ee787',
-    pilgrimStep: '#fde68a', lodestone: '#93c5fd'
+    pilgrimStep: '#fde68a', lodestone: '#93c5fd',
+    anchorChain: '#cbd5e1', stillwater: '#38bdf8'
   };
   function drawRelicIcon(ctx, id, cx, cy, size, time) {
     var col = RELIC_COLORS[id] || C.amber;
@@ -936,6 +937,42 @@
         ctx.fillRect(-16, 8, 8, 6); ctx.fillRect(8, 8, 8, 6);
         ctx.strokeStyle = col; ctx.lineWidth = 2.6;
         ctx.beginPath(); ctx.ellipse(0, 17, 13, 4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      }
+      case 'anchorChain': { /* anchor: ring, shank, flukes, chain links */
+        ctx.lineWidth = 3.4;
+        ctx.beginPath(); ctx.arc(0, -13, 4.6, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, -8); ctx.lineTo(0, 13);
+        ctx.moveTo(-9, -3); ctx.lineTo(9, -3);
+        ctx.stroke();
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.moveTo(-14, 3);
+        ctx.quadraticCurveTo(-13, 14, 0, 14);
+        ctx.quadraticCurveTo(13, 14, 14, 3);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-14, -3); ctx.lineTo(-9.5, 5); ctx.lineTo(-18, 5);
+        ctx.closePath(); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(14, -3); ctx.lineTo(9.5, 5); ctx.lineTo(18, 5);
+        ctx.closePath(); ctx.fill();
+        break;
+      }
+      case 'stillwater': { /* droplet over still ripples */
+        ctx.beginPath();
+        ctx.moveTo(0, -17);
+        ctx.quadraticCurveTo(10, -3, 8.5, 4);
+        ctx.quadraticCurveTo(7, 10, 0, 10);
+        ctx.quadraticCurveTo(-7, 10, -8.5, 4);
+        ctx.quadraticCurveTo(-10, -3, 0, -17);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(230,248,255,0.9)';
+        ctx.beginPath(); ctx.arc(-3, 2, 2.6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = col; ctx.lineWidth = 2.8;
+        ctx.beginPath(); ctx.ellipse(0, 15, 14, 3.6, 0, 0, Math.PI * 2);
         ctx.stroke();
         break;
       }
@@ -2980,16 +3017,18 @@
     { x: 896, y: 432 }, { x: 986, y: 288 }, { x: 1076, y: 432 },
     { x: 1158, y: 292 }
   ];
+  /* Fallbacks mirror logic.js MAPS exactly (name + objective per
+     battle); ui.mapNames/mapObjectives normally override them. */
   var MAP_NAMES = [
-    'Ashen Steps', 'Cinder Yard', 'The Low Bell', 'Frost Hollow',
-    'Ember Causeway', 'Hexers\u2019 Roost', 'The Long Wall',
-    'Mortar Fields', 'The Chainyard', 'Graves\u2019 Toll',
-    'The Vigil Stair', 'The Bellkeeper'
+    'Ember Yard', 'Chapel Bell', 'The Gate Run', 'The Hookyard',
+    'Spitter Roost', 'Ember Surge', 'Twin Bells', 'Unchained Hollow',
+    'Lancer Causeway', 'The Bulwark Line', 'The Grave Choir',
+    'The Bellkeeper'
   ];
   var MAP_OBJECTIVES = [
-    'Rout', 'Rout', 'Defend the bell', 'Survive',
-    'Reach the gate', 'Rout', 'Defend the bell', 'Survive',
-    'Rout', 'Survive', 'Defend the bell', 'Slay the Bellkeeper'
+    'Rout', 'Defend the bell', 'Reach the gate', 'Rout',
+    'Rout', 'Survive', 'Defend the bell', 'Survive',
+    'Reach the gate', 'Rout', 'Defend the bell', 'Slay the Bellkeeper'
   ];
   function drawMap(ctx, view) {
     var ui = view.ui, time = view.time;
@@ -3073,6 +3112,30 @@
       text(ctx, a.flavor, (a.x0 + a.x1) / 2, 184,
         'italic 600 13px ' + SERIF, C.dim, 'center');
       text(ctx, a.foot, (a.x0 + a.x1) / 2, 203, '700 10.5px ' + SANS, C.faint, 'center');
+      /* act footer: the real objective mix waiting in this act, so
+         the panel foot carries information instead of empty tint */
+      var objs = (ui.mapObjectives || MAP_OBJECTIVES)
+        .slice(ai * 4, ai * 4 + 4);
+      var mix = {};
+      objs.forEach(function (o) {
+        var k = /Rout/.test(o) ? 'Rout' : /Defend/.test(o) ? 'Defend'
+          : /gate/i.test(o) ? 'Gate' : /Survive/.test(o) ? 'Survive'
+          : 'Boss';
+        mix[k] = (mix[k] || 0) + 1;
+      });
+      var mixLine = Object.keys(mix).map(function (k) {
+        return k + (mix[k] > 1 ? ' \u00d7' + mix[k] : '');
+      }).join('  \u00b7  ');
+      ctx.strokeStyle = 'rgba(90,110,150,0.35)';
+      ctx.lineWidth = 1.2;
+      text(ctx, mixLine.toUpperCase(), (a.x0 + a.x1) / 2, 228,
+        '800 12px ' + SANS, 'rgba(216,226,242,0.75)', 'center');
+      ctx.strokeStyle = 'rgba(90,110,150,0.35)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo((a.x0 + a.x1) / 2 - 52, 242);
+      ctx.lineTo((a.x0 + a.x1) / 2 + 52, 242);
+      ctx.stroke();
     });
     /* path */
     ctx.strokeStyle = 'rgba(255,176,46,0.4)';
@@ -3433,6 +3496,19 @@
         id: 'reward:' + i, x: cx, y: cy, w: cw, h: ch, disabled: false
       });
     });
+    /* next-battle preview bar: pick the boon for the fight ahead */
+    if (ui.nextBattle) {
+      ctx.fillStyle = 'rgba(16,21,35,0.88)';
+      rr(ctx, 113, 596, 1054, 56, 14); ctx.fill();
+      ctx.strokeStyle = 'rgba(245,196,81,0.55)';
+      ctx.lineWidth = 1.6;
+      rr(ctx, 113, 596, 1054, 56, 14); ctx.stroke();
+      drawBell(ctx, 152, 628, 0.42, time);
+      text(ctx, ui.nextBattle.label, 186, 618, '900 15px ' + SANS,
+        C.amberHot, 'left');
+      text(ctx, ui.nextBattle.detail, 186, 640, '600 13.5px ' + SANS,
+        '#c9d4ea', 'left');
+    }
   }
 
   /* ---------- help ---------- */

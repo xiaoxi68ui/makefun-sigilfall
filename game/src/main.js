@@ -213,10 +213,17 @@
     if (!sel || sel.side !== 'hero') return [];
     var def = heroDef(sel.kind);
     var basic = def.basic || {};
+    /* Stillwater charges an unmoved hero's basic attack; the button
+       shows the damage the strike will actually deal. */
+    var stillwater = G.state && (G.state.relics || [])
+      .indexOf('stillwater') >= 0 && !sel.moved &&
+      !(sel.movedTiles > 0);
     var out = [{
       id: 'basic',
       label: basic.name || 'Attack',
-      sub: 'Rng ' + (sel.range || basic.range || 1) + ' · Dmg ' + sel.dmg +
+      sub: 'Rng ' + (sel.range || basic.range || 1) + ' · Dmg ' +
+        (sel.dmg + (stillwater ? 2 : 0)) +
+        (stillwater ? ' (Stillwater +2)' : '') +
         (sel.push ? ' · Push ' + sel.push : '') +
         (basic.heal ? ' · Heal ' + basic.heal : ''),
       disabled: sel.acted || phase() !== 'player',
@@ -622,7 +629,11 @@
             pilgrimStep: ['Heroes move through enemy tiles',
               'Slip past the front line, never stop on a foe'],
             lodestone: ['First sprung sigil each round stays',
-              'Held sigil cannot spring again that round']
+              'Held sigil cannot spring again that round'],
+            anchorChain: ['Push crashes root the enemy',
+              'Crash a foe into a wall: it cannot move next'],
+            stillwater: ['Unmoved hero basic attacks +2',
+              'Hold your tile, hit harder: Mace 5 \u2192 7']
           };
           consequence = (RELIC_CONS[c.relicId] || ['A permanent boon']).concat([
             'Relics owned ' + (s.relics || []).length + ' \u2192 ' +
@@ -660,7 +671,11 @@
           pilgrimStep: ['through foes', 'through foes',
             'through foes', 'through foes'],
           lodestone: ['sigil held', 'sigil held', 'sigil held',
-            'sigil held']
+            'sigil held'],
+          anchorChain: ['crash roots', 'crash roots', 'crash roots',
+            'crash roots'],
+          stillwater: ['still: +2 dmg', 'still: +2 dmg', 'still: +2 dmg',
+            'still: +2 dmg']
         };
         var heroRows = (s.party || []).map(function (pp, hi) {
           var now = Math.max(0, pp.hp);
@@ -825,6 +840,21 @@
         rewardSub: s && s.mapName
           ? s.mapName + ' is quiet. One boon for the road ahead.'
           : null,
+        /* next-battle preview so the reward pick is an informed
+           decision, not a guess */
+        nextBattle: (function () {
+          if (!s || !L || !L.MAPS) return null;
+          /* during the reward phase nextMapIndex still points at
+             the battle just won; the next battle is mapIndex + 1 */
+          var ni = s.phase === 'reward' ? (s.mapIndex || 0) + 1
+            : s.nextMapIndex;
+          if (typeof ni !== 'number' || ni < 0 || ni >= L.MAPS.length)
+            return null;
+          var m = L.MAPS[ni];
+          return { label: 'NEXT \u2014 BATTLE ' + (ni + 1) + '/12 \u00b7 ' +
+              m.name.toUpperCase(),
+            detail: (m.objective && m.objective.desc) || '' };
+        })(),
         ledger: ledger,
         /* staged lethal in shots; in play only a trial-run lethal */
         lethal: shot ? G.lethal
@@ -1074,6 +1104,11 @@
         R.floater(c.x, c.y - 66, String(ev.element || 'SIGIL') + ' OVERWRITTEN', '#9aa7bf', false);
         break;
       case 'warDrum': R.floater(c.x, c.y - 66, 'WAR DRUM +2', '#ffb02e', false); break;
+      case 'stillwater': R.floater(c.x, c.y - 66, 'STILLWATER +2', '#38bdf8', false); break;
+      case 'anchorRoot':
+        R.floater(c.x, c.y - 72, 'ANCHORED — ROOTED', '#cbd5e1', true);
+        if (A) A.play('push');
+        break;
       case 'objective':
         R.floater(444, 300, 'OBJECTIVE COMPLETE', '#ffd23e', true);
         if (A) A.play('reward');
@@ -1951,27 +1986,30 @@
          the forecast panel carry the shot. */
       stageUnit(state, 'warden', 3, 4, 20, 8);
       stageUnit(state, 'pyre', 0, 4, 13, 0);
-      stageUnit(state, 'mender', 5, 4, 16, 4);
-      stageUnit(state, 'skirmisher', 5, 2, 17, 0);
+      stageUnit(state, 'mender', 4, 5, 16, 4);
+      stageUnit(state, 'skirmisher', 7, 3, 17, 0);
       var boss = null, template = null;
       state.units.forEach(function (u) {
         if (u.kind === 'bellkeeper') boss = u;
         if (u.side === 'enemy' && !template) template = u;
       });
-      /* 38/60: past the 66% TOLL tick, so bossPhase 1 is truthful */
-      stageUnit(state, boss.uid, 3, 2, 38, 0);
+      /* 38/60: past the 66% TOLL tick, so bossPhase 1 is truthful.
+         Boss sits at (5,3) so his head clears the TOLL banner and
+         the wall at (4,3) stays out of his line: Skirmisher at
+         (7,3) is exactly his range-2 target, push lands her (8,3). */
+      stageUnit(state, boss.uid, 5, 3, 38, 0);
       boss.bossPhase = 1;
       state.units = state.units.filter(function (u) {
         return u.side === 'hero' || u === boss;
       });
       var hexer = stageEnemy(state, template, 'hexer', 1, 2, 12, 'e92');
       var husk = stageEnemy(state, template, 'husk', 2, 4, 11, 'e95');
-      stageIntent(boss, 'skirmisher', { x: 5, y: 2 }, 8, { push: 1 });
+      stageIntent(boss, 'skirmisher', { x: 7, y: 3 }, 8, { push: 1 });
       stageIntent(hexer, 'pyre', { x: 0, y: 4 }, 2);
       stageIntent(husk, 'warden', { x: 3, y: 4 }, 4);
       if (L.refreshIntentDamage) L.refreshIntentDamage(state);
       stageSigils(state, [
-        [4, 1, 'BURN', 'pyre'], [6, 3, 'SHOCK', 'skirmisher']
+        [4, 1, 'BURN', 'pyre'], [6, 4, 'SHOCK', 'skirmisher']
       ]);
       state.round = 4;
       state.relics = ['emberHeart', 'stormCoil', 'bellRope'];
@@ -2058,7 +2096,9 @@
     state = L.startBattle(L.createRun(20261214), 1);
     stageUnit(state, 'warden', 3, 2, 22, 6);
     stageUnit(state, 'pyre', 1, 4, 16, 0);
-    stageUnit(state, 'mender', 3, 6, 18, 4);
+    /* Mender on row 5, not the spawn row: her HP label clears the
+       footer and she fills the empty bottom-centre of the board */
+    stageUnit(state, 'mender', 5, 5, 18, 4);
     stageUnit(state, 'skirmisher', 7, 5, 15, 0);
     var tmpl = null;
     state.units.forEach(function (u) {

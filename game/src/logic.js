@@ -198,7 +198,13 @@
     lodestone: { id: 'lodestone', name: 'Lodestone',
       desc: 'Once per round, the first sigil that springs stays ' +
         'painted instead of being consumed; it cannot spring ' +
-        'again that round.' }
+        'again that round.' },
+    anchorChain: { id: 'anchorChain', name: 'Anchor Chain',
+      desc: 'Push crashes also root the enemy: it cannot move on ' +
+        'its next activation (a crash mid-move stops it at once).' },
+    stillwater: { id: 'stillwater', name: 'Stillwater',
+      desc: 'A hero who has not moved this turn deals +2 damage ' +
+        'with basic attacks.' }
   };
 
   // Terrain: . floor  # wall  C cover  E ember  H high  B bell  G gate  S spawn
@@ -900,6 +906,17 @@
         dealDamage(state, unit,
           hasRelic(state, 'shatterplate') ? 3 : 1, events,
           { sourceId: sourceId, kind: 'crash', raw: true });
+        // Anchor Chain: a crash also roots the enemy. Root is the
+        // same status FROST applies, so intent recompute, the enemy
+        // activation loop and the forecast simulation all read it
+        // identically; a crash during the enemy's own move breaks
+        // its remaining path at the loop's root check.
+        if (unit.alive && unit.side === 'enemy' &&
+            hasRelic(state, 'anchorChain')) {
+          unit.statuses.root = Math.max(unit.statuses.root, 1);
+          events.push({ type: 'anchorRoot', unitId: unit.uid,
+            x: unit.x, y: unit.y });
+        }
         break;
       }
       var from = { x: unit.x, y: unit.y };
@@ -1634,6 +1651,15 @@
   }
   function heroStrike(state, unit, target, base, push, events, kind) {
     var bonus = warDrumBonus(state, events);
+    // Stillwater: holding position charges the basic attack. Any
+    // movement this turn (walk, dash, Swift re-move) forfeits it;
+    // skills never gain it. Hover preview trial-runs this same
+    // code, so the shown damage stays exact.
+    if (kind === 'basic' && hasRelic(state, 'stillwater') &&
+        !unit.moved && (unit.movedTiles || 0) === 0) {
+      bonus += 2;
+      events.push({ type: 'stillwater', unitId: unit.uid });
+    }
     var flank = 0;
     if (unit.kind === 'skirmisher' && kind === 'basic' &&
         living(state, 'hero').some(function (h) {
@@ -2466,7 +2492,7 @@
       state.nextMapIndex = state.mapIndex;
     // Earned-power caps follow progression: at most one relic (and
     // one +3 max HP / +1 damage reward) per battle already cleared,
-    // which nextMapIndex counts. A map-0 save cannot carry 22 relics.
+    // which nextMapIndex counts. A map-0 save cannot carry 24 relics.
     state.progressCap = state.nextMapIndex;
     var map = MAPS[state.mapIndex];
     state.mapId = map.id; state.mapName = map.name; state.act = map.act;
