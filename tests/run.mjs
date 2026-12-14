@@ -1894,12 +1894,48 @@ const intentAttack = (e, target, from, path = []) => {
   const index = readFileSync(join(here, '../game/index.html'), 'utf8');
   ok(render.includes('4 HEROES') && render.includes('24 RELICS'),
     '28 bottom scale strip present');
-  ok(render.includes('100% SHOWN, NO DICE'), '28 no-dice forecast header');
+  ok(render.includes('FORECAST') && render.includes('NO DICE') && render.includes('SIGILS'), '28 VS forecast header + sigil actor');
   ok(render.includes('WAIT AND TAKE -'), '28 banner turn pressure');
-  ok(readme.includes('4 heroes, 12 skills, 12 maps, 12 enemy kinds, 24 relics, 3 acts'),
-    '28 README title six numbers');
-  ok(index.includes('4 heroes, 12 skills, 12 maps, 12 enemy kinds, 24 relics, 3 acts'),
-    '28 page title six numbers');
+  ok(readme.includes('every lethal strike is shown before you move: 4 heroes, 12 skills, 12 maps, 24 relics, 3 acts'),
+    '28 README title formula');
+  ok(index.includes('every lethal strike is shown before you move: 4 heroes, 12 skills, 12 maps, 24 relics, 3 acts'),
+    '28 page title formula');
+}
+
+
+// ---------- 29. bug-hunt regressions ----------
+{ // root gained mid-move locks the NEXT activation, not this one
+  let s = freshBattle(0); const e = enemies(s)[0]; killOthers(s, [e]);
+  const py = hero(s, 'pyre'); py.x = 0; py.y = 6;
+  hero(s, 'warden').x = 8; hero(s, 'warden').y = 0;
+  hero(s, 'mender').x = 8; hero(s, 'mender').y = 6;
+  hero(s, 'skirmisher').x = 0; hero(s, 'skirmisher').y = 0;
+  e.x = 3; e.y = 3; e.hp = 40; e.maxHp = 40;
+  s.sigils = [{ x: 3, y: 4, element: 'FROST', ownerId: 'warden', seq: 1 }];
+  intentAttack(e, py, { x: 3, y: 5 }, [{ x: 3, y: 4 }, { x: 3, y: 5 }]);
+  s = endRound(s);
+  const e1 = s.units.find(u => u.uid === e.uid);
+  eq(e1.x + ',' + e1.y, '3,4', '29 FROST step stops the move');
+  eq(e1.statuses.root, 1, '29 mid-move root survives the activation');
+  s = endRound(s);
+  const e2 = s.units.find(u => u.uid === e.uid);
+  eq(e2.x + ',' + e2.y, '3,4', '29 rooted enemy cannot move next activation');
+  eq(e2.statuses.root, 0, '29 root spent after that activation');
+}
+{ // Ember Heart: BURN chain deals 2+2, not 2
+  for (const [relics, want] of [[[], 2], [['emberHeart'], 4]]) {
+    let s = freshBattle(0); s.relics = relics;
+    const w = hero(s, 'warden'); const [e1, e2] = enemies(s);
+    killOthers(s, [e1, e2]);
+    w.x = 3; w.y = 2; e1.x = 4; e1.y = 2; e1.hp = 40; e1.maxHp = 40;
+    e2.x = 6; e2.y = 1; e2.hp = 40; e2.maxHp = 40; e2.kind = 'husk';
+    s.sigils = [
+      { x: 5, y: 2, element: 'FROST', ownerId: 'warden', seq: 1 },
+      { x: 6, y: 2, element: 'BURN', ownerId: 'pyre', seq: 2 }];
+    const r = L.applyAction(s, { type: 'attack', unitId: w.uid, targetId: e1.uid });
+    eq(40 - r.state.units.find(u => u.uid === e2.uid).hp, want,
+      `29 BURN chain damage with relics=${relics}`);
+  }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
