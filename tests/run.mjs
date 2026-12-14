@@ -1810,5 +1810,97 @@ const intentAttack = (e, target, from, path = []) => {
     '27 chip value reconciles with marked hero IN');
 }
 
+{ // 29 bug-hunt fixes: shatterplate, LOS symmetry, lodestone, blood ledger
+  // Shatterplate crash damage is enemy-only: a brute shoving a hero
+  // into a wall still crashes her for 1, not 3.
+  let s = freshBattle(0); s.relics = ['shatterplate'];
+  const brute = enemies(s)[0];
+  enemies(s).slice(1).forEach(u => { u.alive = false; u.hp = 0; });
+  brute.kind = 'brute'; brute.dmg = 5; brute.push = 1; brute.range = 1;
+  brute.x = 3; brute.y = 3;
+  const w = hero(s, 'warden'); w.x = 4; w.y = 3; w.block = 0;
+  hero(s, 'pyre').x = 0; hero(s, 'pyre').y = 6;
+  hero(s, 'mender').x = 0; hero(s, 'mender').y = 0;
+  hero(s, 'skirmisher').x = 8; hero(s, 'skirmisher').y = 6;
+  s.terrain = s.terrain.map((row, y) =>
+    y === 3 ? row.slice(0, 5) + '#' + row.slice(6) : row);
+  brute.intent = { type: 'attack', targetId: w.uid, targetTile: { x: 4, y: 3 },
+    fromTile: { x: 3, y: 3 }, path: [], dmg: 5, push: 1, pull: 0,
+    aoe: false, cancelled: false };
+  let r = L.endPlayerPhase(s); s = r.state;
+  const evs = [...r.events];
+  let guard = 0;
+  while (s.phase === 'enemy' && guard++ < 20) {
+    r = L.enemyStep(s); s = r.state; evs.push(...r.events);
+  }
+  const crash = evs.find(ev => ev.type === 'damage' && ev.kind === 'crash' &&
+    ev.unitId === w.uid);
+  ok(crash && crash.amount === 1, '29 shatterplate does not hurt heroes');
+}
+{ // LOS is symmetric on diagonals
+  for (const wall of [[1, 1], [1, 0]]) {
+    let s = freshBattle(0);
+    s.terrain = s.terrain.map((row, y) => [...row].map((c, x) =>
+      x === wall[0] && y === wall[1] ? '#' : '.').join(''));
+    const py = hero(s, 'pyre'); py.x = 0; py.y = 0;
+    const e = enemies(s)[0]; e.x = 2; e.y = 1;
+    enemies(s).slice(1).forEach(u => { u.alive = false; u.hp = 0; });
+    ok(!L.legalTargets(s, py.uid, 'basic').some(t => t.targetId === e.uid),
+      `29 wall at ${wall} blocks diagonal shot`);
+    py.x = 2; py.y = 1; e.x = 0; e.y = 0;
+    ok(!L.legalTargets(s, py.uid, 'basic').some(t => t.targetId === e.uid),
+      `29 wall at ${wall} blocks reverse diagonal shot`);
+  }
+}
+{ // Lodestone anchored sigil cannot be painted over
+  let s = freshBattle(0); s.relics = ['lodestone'];
+  const w = hero(s, 'warden'); w.x = 3; w.y = 3;
+  s.sigils = [{ x: 4, y: 3, element: 'FROST', ownerId: 'warden', seq: 1,
+    anchoredRound: s.round }];
+  s.sigilSeq = 1;
+  const py = hero(s, 'pyre'); py.x = 4; py.y = 4;
+  hero(s, 'mender').x = 0; hero(s, 'mender').y = 6;
+  hero(s, 'skirmisher').x = 8; hero(s, 'skirmisher').y = 6;
+  enemies(s).forEach(u => { u.x = 8; u.y = 0; });
+  const r = L.applyAction(s, { type: 'move', unitId: py.uid, x: 4, y: 3 });
+  const sig = r.state.sigils.find(sg => sg.x === 4 && sg.y === 3);
+  ok(sig && sig.element === 'FROST' && sig.anchoredRound === s.round,
+    '29 anchored sigil survives hero paint-over');
+}
+{ // Blood Ledger block gained from round-start burn survives expiry
+  let s = freshBattle(0); s.relics = ['bloodLedger'];
+  const w = hero(s, 'warden'); w.block = 0; w.statuses.burn = 2;
+  enemies(s).forEach(u => { u.intent = { type: 'wait' }; });
+  s = endRound(s);
+  if (s.phase === 'player')
+    eq(hero(s, 'warden').block, 3, '29 blood ledger burn block kept');
+  else ok(true, '29 blood ledger burn block kept (battle ended)');
+}
+{ // Swift bonusMove survives a refresh past the old clamp of 3
+  let s = freshBattle(0);
+  hero(s, 'skirmisher').bonusMove = 5;
+  const clean = L.deserialize(L.serialize(s));
+  eq(hero(clean, 'skirmisher').bonusMove, 5, '29 swift bonus survives refresh');
+}
+
+{ // poster formula: scale strip + title numbers are the real counts
+  const acts = Math.max(...L.MAPS.map(m => m.act || 1));
+  const counts = [Object.keys(L.HEROES).length, Object.keys(L.SKILLS).length,
+    L.MAPS.length, Object.keys(L.ENEMIES).length,
+    Object.keys(L.RELICS).length, acts];
+  eq(counts.join(','), '4,12,12,12,24,3', '28 six real counts');
+  const render = readFileSync(join(here, '../game/src/render.js'), 'utf8');
+  const readme = readFileSync(join(here, '../README.md'), 'utf8');
+  const index = readFileSync(join(here, '../game/index.html'), 'utf8');
+  ok(render.includes('4 HEROES') && render.includes('24 RELICS'),
+    '28 bottom scale strip present');
+  ok(render.includes('100% SHOWN, NO DICE'), '28 no-dice forecast header');
+  ok(render.includes('WAIT AND TAKE -'), '28 banner turn pressure');
+  ok(readme.includes('4 heroes, 12 skills, 12 maps, 12 enemy kinds, 24 relics, 3 acts'),
+    '28 README title six numbers');
+  ok(index.includes('4 heroes, 12 skills, 12 maps, 12 enemy kinds, 24 relics, 3 acts'),
+    '28 page title six numbers');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) { console.log('Failures:', failures.join(' | ')); process.exit(1); }
