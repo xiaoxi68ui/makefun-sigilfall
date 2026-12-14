@@ -244,7 +244,7 @@
                toll: 'Within 2: 2, Pull 1', emberArc: 'Tile + neighbours: 3',
                kindling: 'Paint 3 BURN sigils', backdraft: 'Detonate a sigil: 3',
                mend: 'Heal an ally 7', aegisBloom: 'Ally +' + (8 + rope) + ' BLK',
-               cleanse: 'Heal 4 · clear burn/curse',
+               cleanse: 'Heal 4 · clear curse',
                dashStrike: 'Dash 3, strike 5', fanOfKnives: 'Adjacent enemies: 3',
                swapStep: 'Swap places, both paint' }[id] || sk.desc || ''),
         disabled: sel.acted || cdLeft > 0 || phase() !== 'player',
@@ -500,8 +500,22 @@
     var path = (move.path && move.path.length)
       ? [{ x: sel.x, y: sel.y }].concat(move.path)
       : [{ x: sel.x, y: sel.y }, { x: move.x, y: move.y }];
-    return { path: path, x: move.x, y: move.y,
-      element: sel.element || heroDef(sel.kind).element || '' };
+    var terrain = G.state && G.state.terrain && G.state.terrain[move.y]
+      ? String(G.state.terrain[move.y]).charAt(move.x) : '.';
+    var anchored = (G.state.sigils || []).some(function (sg) {
+      return sg.x === move.x && sg.y === move.y &&
+        sg.anchoredRound === G.state.round;
+    });
+    var paintable = ['.', 'H', 'S', 'G'].indexOf(terrain) >= 0 && !anchored;
+    var element = paintable
+      ? (sel.element || heroDef(sel.kind).element || '') : '';
+    var label = element ? element + ' SIGIL'
+      : (terrain === 'E'
+        ? ((G.state.relics || []).indexOf('cinderBoots') >= 0
+          ? 'EMBER +1 · NO SIGIL' : 'EMBER -2 · NO SIGIL')
+        : 'NO SIGIL');
+    return { path: path, x: move.x, y: move.y, element: element,
+      label: label };
   }
   /* overrides handed to render: animation overrides win; otherwise a
      small per-kind idle bob (heroes breathe slow, skitters jitter,
@@ -1542,9 +1556,9 @@
         ctx.textBaseline = 'middle';
         ctx.lineWidth = 4;
         ctx.strokeStyle = 'rgba(5,6,12,0.9)';
-        ctx.strokeText(mp.element + ' SIGIL', lc.x, lc.y + 44);
+        ctx.strokeText(mp.label || (mp.element + ' SIGIL'), lc.x, lc.y + 44);
         ctx.fillStyle = elColor;
-        ctx.fillText(mp.element + ' SIGIL', lc.x, lc.y + 44);
+        ctx.fillText(mp.label || (mp.element + ' SIGIL'), lc.x, lc.y + 44);
       }
       ctx.restore();
     }
@@ -2042,7 +2056,7 @@
       G.screen = 'battle';
       G.ledgerMini = null;
       refreshPosCache();
-      select('warden', true);
+      select('pyre', true);
       G.lethal = { text: 'TOLL AT 19 HP',
         sub: 'Bellkeeper 38/60 \u00b7 spoil the 8-damage intent' };
       G.coachMsg = 'Bellkeeper 38/60, past the first TOLL — ' +

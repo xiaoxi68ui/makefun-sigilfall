@@ -1938,5 +1938,41 @@ const intentAttack = (e, target, from, path = []) => {
   }
 }
 
+{ // 30: intent chip never reads 0 when splash/pull damage lands;
+  // turn-order strip follows logic turnOrder (uid tiebreak)
+  const render = readFileSync(join(here, '../game/src/render.js'), 'utf8');
+  ok(render.includes('SPLASH ') && render.includes('WHIFF'),
+    '30 intent chip splash/whiff labels');
+  ok(render.includes('state.turnOrder'), '30 strip uses logic turnOrder');
+  let s = freshBattle(0);
+  const foes = enemies(s).slice().sort((a, b) =>
+    b.speed - a.speed || (a.uid < b.uid ? -1 : 1)).map(u => u.uid);
+  eq(s.turnOrder.slice(4).join(','), foes.join(','),
+    '30 enemy queue order = speed then uid');
+}
+
+{ // settled battle stops later mortar splash; preview/cleanse honesty
+  let s=freshBattle(1); // defend the bell
+  const mo=enemies(s)[0]; killOthers(s,[mo]);
+  mo.kind='mortar'; mo.x=4;mo.y=0;mo.range=4;mo.dmg=4;mo.speed=9;
+  const bellRow=s.terrain.findIndex(r=>r.includes('B'));
+  const bellX=s.terrain[bellRow].indexOf('B');
+  const w=hero(s,'warden'); w.x=bellX+1;w.y=bellRow;w.block=0;
+  const hpBefore=w.hp; s.bellHp=1;
+  mo.intent={type:'attack',targetId:'bell',
+    targetTile:{x:bellX,y:bellRow},fromTile:{x:mo.x,y:mo.y},path:[],
+    dmg:4,push:0,pull:0,aoe:true,cancelled:false};
+  let r=L.endPlayerPhase(s); r=L.enemyStep(r.state);
+  eq(r.state.phase,'defeat','30 bell loss settles immediately');
+  eq(r.state.units.find(u=>u.uid===w.uid).hp,hpBefore,
+    '30 no splash damage after objective settled');
+  const mainSrc=readFileSync(new URL('../game/src/main.js',import.meta.url),'utf8');
+  ok(mainSrc.includes('EMBER -2 · NO SIGIL') &&
+     mainSrc.includes("'NO SIGIL'"),
+    '30 move preview warns on ember/anchored tiles');
+  eq(L.SKILLS.cleanse.desc.includes('burn'),false,
+    '30 cleanse description matches reachable effect');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) { console.log('Failures:', failures.join(' | ')); process.exit(1); }
