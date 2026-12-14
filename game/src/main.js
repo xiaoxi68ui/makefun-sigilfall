@@ -2099,7 +2099,9 @@
        IN 5, derived by refreshIntentDamage, not hand-written. */
     state = L.startBattle(L.createRun(20261214), 1);
     stageUnit(state, 'warden', 3, 2, 22, 6);
-    stageUnit(state, 'pyre', 1, 4, 16, 0);
+    /* Pyre one tile east of the old staging: fills the empty
+       left-centre of the cover board, still clear of every intent */
+    stageUnit(state, 'pyre', 2, 4, 16, 0);
     /* Mender on row 5, not the spawn row: her HP label clears the
        footer and she fills the empty bottom-centre of the board */
     stageUnit(state, 'mender', 5, 5, 18, 4);

@@ -335,17 +335,17 @@
     var px = BX + x * TILE, py = BY + y * TILE;
     var t = terrainAt(state, x, y);
     var h1 = hash(x, y), h2 = hash(y, x + 40);
-    var base = (x + y) % 2 === 0 ? '#1d2639' : '#182034';
-    if (t === 'H') base = '#2a2f42';
-    if (t === 'E') base = '#2b1d20';
-    if (t === 'G') base = '#1d2b33';
+    var base = (x + y) % 2 === 0 ? '#24314c' : '#1e2942';
+    if (t === 'H') base = '#323a54';
+    if (t === 'E') base = '#35242a';
+    if (t === 'G') base = '#24363f';
     var g = ctx.createLinearGradient(px, py, px, py + TILE);
     g.addColorStop(0, base);
-    g.addColorStop(1, '#121826');
+    g.addColorStop(1, '#16203a');
     ctx.fillStyle = g;
     ctx.fillRect(px, py, TILE, TILE);
     /* stone speckle + cracks */
-    ctx.fillStyle = 'rgba(255,255,255,0.032)';
+    ctx.fillStyle = 'rgba(255,255,255,0.055)';
     for (var i = 0; i < 5; i++) {
       ctx.fillRect(px + hash(x * 7 + i, y) * (TILE - 8),
         py + hash(x, y * 7 + i) * (TILE - 8), 5, 2.4);
@@ -364,8 +364,8 @@
       ctx.ellipse(px + 14 + h2 * 60, py + 12 + h1 * 62, 16 + h2 * 12, 8, h1 * 3, 0, Math.PI * 2);
       ctx.fill();
     }
-    if (h2 > 0.86 && t === '.') { /* faint worn rune ring */
-      ctx.strokeStyle = 'rgba(150,175,230,0.11)';
+    if (h2 > 0.74 && t === '.') { /* faint worn rune ring */
+      ctx.strokeStyle = 'rgba(150,175,230,0.17)';
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(px + TILE / 2, py + TILE / 2, 24 + h1 * 8, h1 * 6, h1 * 6 + 4.2);
@@ -379,7 +379,7 @@
     ctx.lineTo(cx0 + 14 - h2 * 26, cy0 + 18);
     ctx.lineTo(cx0 + 4 + h1 * 16, cy0 + 34);
     ctx.stroke();
-    if (t === '.' && h1 > 0.78) { /* corner rubble / candle props */
+    if (t === '.' && h1 > 0.64) { /* corner rubble / candle props */
       var rx0 = px + (h2 > 0.5 ? TILE - 18 : 10), ry0 = py + TILE - 12;
       if (h2 > 0.72) {
         ctx.fillStyle = 'rgba(255,190,90,0.63)';
@@ -1911,8 +1911,8 @@
     var kind = kindOf(u);
     var side = sideOf(u);
     var boss = kind === 'bellkeeper';
-    var scale = boss ? 1.5 : (kind === 'brute' ? 1.28 :
-      (kind === 'bulwark' ? 1.2 : 1.12));
+    var scale = boss ? 1.5 : (kind === 'brute' ? 1.36 :
+      (kind === 'bulwark' ? 1.28 : 1.2));
     var feetY = py + 33;
     var seed = hash(px, py) * 6.28;
     /* ground shadow */
@@ -2617,12 +2617,12 @@
       var lethal = !!row.lethal && hpOf(u) > 0;
       ctx.fillStyle = HERO_COLORS[kindOf(u)] || C.amber;
       ctx.beginPath(); ctx.arc(x + 24, ry, 7, 0, Math.PI * 2); ctx.fill();
-      text(ctx, nameOf(u), x + 40, ry, '800 15px ' + SANS,
+      text(ctx, nameOf(u), x + 40, ry, '800 16px ' + SANS,
         alive(u) ? C.text : C.faint, 'left');
-      text(ctx, hpOf(u) + '/' + maxHpOf(u) + ' HP', x + 150, ry,
-        '700 11.5px ' + SANS, C.faint, 'left');
+      text(ctx, hpOf(u) + '/' + maxHpOf(u) + ' HP', x + 154, ry,
+        '700 12.5px ' + SANS, C.dim, 'left');
       text(ctx, 'IN ' + row.incoming + ' \u00b7 BLK ' + row.block, x + 292, ry,
-        '700 12px ' + SANS, C.faint, 'right');
+        '800 13px ' + SANS, C.dim, 'right');
       if (lethal) {
         ctx.fillStyle = C.red;
         rr(ctx, x + w - 62, ry - 12, 50, 24, 7); ctx.fill();
@@ -2637,7 +2637,7 @@
     });
 
     text(ctx, 'E1, E2\u2026 = enemy number \u00b7 chip = damage to its marked target',
-      x + w / 2, fy + fcH - 11, '700 10.5px ' + SANS, C.faint, 'center');
+      x + w / 2, fy + fcH - 11, '700 11px ' + SANS, C.dim, 'center');
 
     /* selected unit card / roster */
     var sy = fy + fcH + 7;
@@ -2852,25 +2852,25 @@
       var c = tileCenter(chip.x, chip.y);
       var cxp = c.x + (chip.dx || 0), cyp = c.y + (chip.dy || 0);
       var label = chip.n + '  ' + chip.label + ' ' + chip.value;
-      ctx.font = '900 15px ' + SANS;
-      var tw = ctx.measureText(label).width + 26;
+      ctx.font = '900 17px ' + SANS;
+      var tw = ctx.measureText(label).width + 30;
       ctx.save();
       ctx.shadowColor = 'rgba(0,0,0,0.65)';
       ctx.shadowBlur = 8;
       ctx.fillStyle = 'rgba(12,9,6,0.92)';
-      rr(ctx, cxp - tw / 2, cyp - 14, tw, 28, 14); ctx.fill();
+      rr(ctx, cxp - tw / 2, cyp - 16, tw, 32, 16); ctx.fill();
       ctx.restore();
       ctx.strokeStyle = chip.color || C.amber;
-      ctx.lineWidth = 2.4;
-      rr(ctx, cxp - tw / 2, cyp - 14, tw, 28, 14); ctx.stroke();
+      ctx.lineWidth = 2.6;
+      rr(ctx, cxp - tw / 2, cyp - 16, tw, 32, 16); ctx.stroke();
       ctx.fillStyle = chip.color || C.amber;
       ctx.beginPath();
-      ctx.arc(cxp - tw / 2 + 15, cyp, 9.5, 0, Math.PI * 2);
+      ctx.arc(cxp - tw / 2 + 17, cyp, 11, 0, Math.PI * 2);
       ctx.fill();
-      text(ctx, String(chip.n), cxp - tw / 2 + 15, cyp + 0.6,
-        '900 13px ' + SANS, '#14100c', 'center');
-      text(ctx, chip.label + ' ' + chip.value, cxp + 11, cyp + 0.6,
-        '900 15px ' + SANS, '#ffffff', 'center');
+      text(ctx, String(chip.n), cxp - tw / 2 + 17, cyp + 0.6,
+        '900 14px ' + SANS, '#14100c', 'center');
+      text(ctx, chip.label + ' ' + chip.value, cxp + 13, cyp + 0.6,
+        '900 17px ' + SANS, '#ffffff', 'center');
     });
   }
 
