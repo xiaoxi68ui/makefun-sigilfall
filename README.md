@@ -1,6 +1,6 @@
 # SIGILFALL — paint the floor, spring the trap
 
-**4 heroes · 12 maps · 3 acts · 11 enemy kinds + the Bellkeeper · 22 relics · 12 skills**
+**4 heroes · 12 maps · 3 acts · 11 enemy kinds + the Bellkeeper · 24 relics · 12 skills**
 
 Enemies telegraph every hit. Paint sigils, shove them in, spring the chain —
 the forecast does the arithmetic before you commit:
@@ -53,14 +53,16 @@ turn, arrows/WASD + **Enter** play by keyboard, **H** help, **M** mute.
   defend, gate, survive and boss objectives. Reinforcements telegraph
   their spawn tiles a round ahead; stalling enrages the enemy, so waiting
   is a way to die, not a strategy.
-- **22 relics** between battles (pick 1 of 3, or rest/grow/sharpen):
+- **24 relics** between battles (pick 1 of 3, or rest/grow/sharpen):
   Ember Heart, Frostbrand, Storm Coil, Wardstone, Iron Boots, Bell Rope,
   Cinder Boots, High Banner, Long Arm, Second Wind, Sigil Ink, War Drum,
   Shatterplate, Long Fuse (8-way chains), Blood Ledger, Grave Tithe,
   Metronome, Vigil Candle, Counterweight (pushes +1 tile), Thorn Ward
-  (absorbed attacks bite back), **Pilgrim's Step** (heroes move through
-  enemy tiles) and **Lodestone** (the first sigil sprung each round stays
-  painted). Hero HP carries over; the run ends when all four fall; the
+  (absorbed attacks bite back), Pilgrim's Step (heroes move through
+  enemy tiles), Lodestone (the first sigil sprung each round stays
+  painted), **Anchor Chain** (push crashes also root the enemy) and
+  **Stillwater** (a hero who holds their tile hits +2 with basic
+  attacks). Hero HP carries over; the run ends when all four fall; the
   final ledger grades you S–E.
 
 Mid-battle save/resume, corrupt-save sanitising, a coach strip, hit-stop
@@ -73,7 +75,7 @@ requests: every unit, sigil and ruin is drawn by the game's own code.
 | File | What |
 | --- | --- |
 | `game/index.html` | Page shell |
-| `game/src/logic.js` | Rules core: heroes, skills, enemies, maps, sigils/chains, telegraphed intent AI, exact forecast simulation, 22 relics, campaign, save sanitising, greedy bot |
+| `game/src/logic.js` | Rules core: heroes, skills, enemies, maps, sigils/chains, telegraphed intent AI, exact forecast simulation, 24 relics, campaign, save sanitising, greedy bot |
 | `game/src/render.js` | Procedural canvas art: 16 vector figures, stone board, intent arrows, forecast panel, campaign map, reward cards |
 | `game/src/main.js` | Screens, input, hover preview, event animation, save/resume, screenshot staging (`?shot=cover\|map\|reward\|boss`) |
 | `game/src/audio.js` | Procedural WebAudio bells, pad, plucks and SFX |
