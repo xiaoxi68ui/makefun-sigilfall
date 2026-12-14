@@ -96,8 +96,8 @@
         'then adjacent sigils chain. The sigil element effect does not apply.' },
     cleanse: { id: 'cleanse', hero: 'mender', name: 'Cleanse', cd: 3,
       range: 3, target: 'ally', heal: 4,
-      desc: 'Heal an ally for 4 and clear burn and curse. ' +
-        'Only wounded or burning/cursed allies can be targeted.' },
+      desc: 'Heal an ally for 4 and clear curse. ' +
+        'Only wounded or cursed allies can be targeted.' },
     swapStep: { id: 'swapStep', hero: 'skirmisher', name: 'Swap Step',
       cd: 3, range: 3, target: 'ally',
       desc: 'Swap places with an ally within 3 (line of sight, not yourself). ' +
@@ -746,6 +746,7 @@
   // Returns true if the unit died (and stayed dead).
   function dealDamage(state, target, base, events, opts) {
     opts = opts || {};
+    if (state.phase !== 'player' && state.phase !== 'enemy') return false;
     if (!target.alive || base <= 0) return false;
     var attacker = opts.sourceId ? unitById(state, opts.sourceId) : null;
     var amt = opts.raw ? base :
@@ -787,6 +788,7 @@
         events.push({ type: 'bloodLedger', unitId: target.uid });
         gainBlock(state, target, 3, events, target.uid);
       }
+      checkObjective(state, events);
       syncParty(state); return false;
     }
     target.hp = 0;
@@ -826,6 +828,7 @@
         events.push({ type: 'swift', unitId: attacker.uid });
       }
     } else state.ledger.heroesDowned += 1;
+    checkObjective(state, events);
     syncParty(state);
     refreshTurnOrder(state);
     return true;
@@ -835,6 +838,7 @@
     state.bellHp = Math.max(0, state.bellHp - base);
     events.push({ type: 'bellDamage', amount: base, bellHp: state.bellHp,
       sourceId: sourceId || null });
+    checkObjective(state, events);
   }
   function bossPhaseCheck(state, boss, events) {
     var frac = boss.hp / boss.maxHp;
