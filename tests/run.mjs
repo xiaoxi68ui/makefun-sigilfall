@@ -1611,6 +1611,8 @@ const intentAttack = (e, target, from, path = []) => {
   const w2=hero(s,'warden');
   ok(hpBefore>0 && w2,'25 lodestone setup sane');
   // save roundtrip keeps anchor + lodestoneRound; forged values clamp
+  // (progress fields must allow owning the relic, as in a real save)
+  s.nextMapIndex=1;
   const clean=L.deserialize(L.serialize(s));
   eq(clean.lodestoneRound,s.lodestoneRound,'25 lodestoneRound roundtrips');
   eq(clean.sigils.find(sg=>sg.x===3&&sg.y===3).anchoredRound,s.round,
@@ -1728,6 +1730,84 @@ const intentAttack = (e, target, from, path = []) => {
     if (s.phase==='reward' || s.phase==='defeat' || s.phase==='campaign') break;
   }
   ok(guard<=40,'26 bot battle with anchor/stillwater terminates');
+}
+
+// ---------- 27. display/forecast honesty + refresh fixes ----------
+{ // backdraft cannot detonate a lodestone-anchored sigil
+  let s=freshBattle(0); s.relics=['lodestone'];
+  const py=hero(s,'pyre'); py.x=2;py.y=2;
+  s.sigils=[{x:4,y:2,element:'BURN',ownerId:'pyre',seq:1,
+    anchoredRound:s.round}];
+  const legal=L.legalTargets(s,py.uid,'backdraft');
+  ok(!legal.some(t=>t.x===4&&t.y===2),
+    '27 anchored sigil not a backdraft target');
+  const r=L.applyAction(s,{type:'skill',unitId:py.uid,
+    skillId:'backdraft',x:4,y:2});
+  eq(r.state.sigils.length,1,'27 anchored sigil survives backdraft');
+  // forged anchoredRound without the relic is stripped on load
+  s.relics=[];
+  const clean=L.deserialize(L.serialize(s));
+  eq(clean.sigils[0].anchoredRound,undefined,
+    '27 forged anchoredRound stripped without lodestone');
+}
+{ // boss toll ember paint does not swallow a painted sigil
+  let s=freshBattle(11);
+  const boss=enemies(s).find(u=>u.kind==='bellkeeper');
+  killOthers(s,[boss]);
+  boss.x=3;boss.y=3;boss.hp=41;boss.maxHp=60;boss.bossPhase=0;
+  const w=hero(s,'warden'); w.x=3;w.y=4;
+  hero(s,'pyre').x=0;hero(s,'pyre').y=6;
+  hero(s,'mender').x=8;hero(s,'mender').y=6;
+  hero(s,'skirmisher').x=8;hero(s,'skirmisher').y=0;
+  s.sigils=[{x:5,y:3,element:'SHOCK',ownerId:'skirmisher',seq:1}];
+  const r=L.applyAction(s,{type:'attack',unitId:w.uid,targetId:boss.uid});
+  s=r.state;
+  eq(s.terrain[3].charAt(5),'.','27 ember paint skips sigil tile');
+  ok(s.sigils.some(sg=>sg.x===5&&sg.y===3),'27 sigil survives the toll');
+  eq(s.terrain[3].charAt(1),'E','27 other toll tiles still paint ember');
+  const clean=L.deserialize(L.serialize(s));
+  ok(clean.sigils.some(sg=>sg.x===5&&sg.y===3),
+    '27 sigil survives refresh after toll');
+}
+{ // summons raised mid enemy-phase do not join the queue on refresh
+  let s=freshBattle(11); s.relics=['thornWard'];
+  const boss=enemies(s).find(u=>u.kind==='bellkeeper');
+  killOthers(s,[boss]);
+  boss.x=3;boss.y=3;boss.hp=40;boss.maxHp=60;boss.bossPhase=0;
+  const w=hero(s,'warden'); w.x=3;w.y=4;w.block=20;
+  hero(s,'pyre').x=0;hero(s,'pyre').y=6;
+  hero(s,'mender').x=8;hero(s,'mender').y=6;
+  hero(s,'skirmisher').x=8;hero(s,'skirmisher').y=0;
+  intentAttack(boss,w,{x:3,y:3});
+  s.phase='enemy'; s.enemyQueue=[boss.uid];
+  let r=L.enemyStep(s); s=r.state;
+  const summons=s.units.filter(u=>u.side==='enemy'&&u.uid!==boss.uid&&u.alive);
+  ok(summons.length>0,'27 thorn toll summoned minions mid-phase');
+  ok(summons.every(u=>!s.enemyQueue.includes(u.uid)),
+    '27 summons not queued this phase');
+  const clean=L.deserialize(L.serialize(s));
+  ok(summons.every(u=>!clean.enemyQueue.includes(u.uid)),
+    '27 refresh does not queue mid-phase summons');
+}
+{ // perEnemy targets split mortar splash from the marked target
+  let s=freshBattle(9);
+  const mo=enemies(s).find(u=>u.kind==='mortar') || enemies(s)[0];
+  killOthers(s,[mo]);
+  mo.kind='mortar'; mo.x=2;mo.y=1;mo.range=4;mo.dmg=4;
+  const w=hero(s,'warden'); w.x=2;w.y=4;w.block=0;
+  const py=hero(s,'pyre'); py.x=3;py.y=4;py.block=0;
+  hero(s,'mender').x=0;hero(s,'mender').y=6;
+  hero(s,'skirmisher').x=8;hero(s,'skirmisher').y=6;
+  mo.intent={type:'attack',targetId:w.uid,targetTile:{x:2,y:4},
+    fromTile:{x:2,y:1},path:[],dmg:4,push:0,pull:0,aoe:true,
+    cancelled:false};
+  const f=L.forecast(s);
+  const pe=f.perEnemy.find(p=>p.enemyId===mo.uid);
+  const onTarget=pe.targets.filter(t=>t.unitId===w.uid)
+    .reduce((a,t)=>a+t.dmg,0);
+  ok(pe.total>onTarget,'27 mortar total includes splash neighbours');
+  eq(onTarget,f.heroes.find(h=>h.unitId===w.uid).incoming,
+    '27 chip value reconciles with marked hero IN');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
