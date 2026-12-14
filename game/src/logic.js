@@ -474,7 +474,7 @@
     var u = unitAt(state, x, y);
     return !u || u.uid === ignoreUid;
   }
-  function losClear(state, a, b) {
+  function losOneWay(state, a, b) {
     // Bresenham; only walls block sight. Endpoints never block.
     var x = a.x, y = a.y;
     var dx = Math.abs(b.x - a.x), dy = Math.abs(b.y - a.y);
@@ -488,6 +488,11 @@
       if (tileAt(state, x, y) === '#') return false;
     }
     return true;
+  }
+  function losClear(state, a, b) {
+    // Bresenham is direction-dependent on diagonals; sight must be
+    // symmetric, so a wall on either rounding path blocks both ways.
+    return losOneWay(state, a, b) && losOneWay(state, b, a);
   }
   var DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   // BFS over passable tiles; returns map key "x,y" -> {x,y,cost,path}
@@ -906,7 +911,7 @@
         events.push({ type: 'crash', unitId: unit.uid, x: unit.x, y: unit.y,
           intoX: nx, intoY: ny });
         dealDamage(state, unit,
-          hasRelic(state, 'shatterplate') ? 3 : 1, events,
+          unit.side === 'enemy' && hasRelic(state, 'shatterplate') ? 3 : 1, events,
           { sourceId: sourceId, kind: 'crash', raw: true });
         // Anchor Chain: a crash also roots the enemy. Root is the
         // same status FROST applies, so intent recompute, the enemy
@@ -996,6 +1001,7 @@
     var t = tileAt(state, x, y);
     if (t !== '.' && t !== 'H' && t !== 'S' && t !== 'G') return false;
     var existing = sigilAt(state, x, y);
+    if (existing && sigilAnchored(state, existing)) return false;
     if (existing) {
       removeSigil(state, existing);
       if (existing.element !== element)
@@ -1004,7 +1010,11 @@
     }
     var cap = hasRelic(state, 'sigilInk') ? 16 : 12;
     while (state.sigils.length >= cap) {
-      var old = state.sigils.shift();
+      var fadeIdx = state.sigils.findIndex(function (sg) {
+        return !sigilAnchored(state, sg);
+      });
+      if (fadeIdx < 0) break;
+      var old = state.sigils.splice(fadeIdx, 1)[0];
       events.push({ type: 'sigilFade', x: old.x, y: old.y,
         element: old.element });
     }
@@ -2163,6 +2173,7 @@
       checkObjective(state, events);
       return;
     }
+    var blockEventMark = events.length;
     // Burn ticks at round start. Hero curse does NOT tick here: it
     // was applied in the enemy phase just ended and must cover the
     // player phase now starting (it expires in endPlayerPhase).
@@ -2213,9 +2224,17 @@
       onEnterTile(state, u, events, null, true);
     });
     telegraphReinforcements(state, events);
-    // Hero block expires, cooldowns tick, activations reset.
+    // Hero block expires, cooldowns tick, activations reset. Block
+    // gained during this round-start settlement (Blood Ledger burn,
+    // Grave Tithe spawn chain) is new-round block and survives.
+    var gainedBlock = {};
+    events.slice(blockEventMark).forEach(function (ev) {
+      if (ev.type === 'block')
+        gainedBlock[ev.unitId] = (gainedBlock[ev.unitId] || 0) + ev.amount;
+    });
     living(state, 'hero').forEach(function (h) {
-      h.block = 0; h.moved = false; h.acted = false; h.bonusMove = 0;
+      h.block = Math.min(h.block, gainedBlock[h.uid] || 0);
+      h.moved = false; h.acted = false; h.bonusMove = 0;
       h.movedTiles = 0;
       Object.keys(h.cooldowns).forEach(function (k) {
         if (h.cooldowns[k] > 0) h.cooldowns[k] -= 1;
@@ -2628,7 +2647,7 @@
           block: side === 'hero' ? clamp(u.block, 0, 30) | 0 : 0,
           alive: hp > 0,
           moved: !!u.moved, acted: !!u.acted,
-          bonusMove: side === 'hero' ? clamp(u.bonusMove, 0, 3) | 0 : 0,
+          bonusMove: side === 'hero' ? clamp(u.bonusMove, 0, 12) | 0 : 0,
           movedTiles: u.movedTiles === undefined ?
             (u.moved ? def.move : 0) : clamp(u.movedTiles, 0, 12) | 0,
           emberRound: clamp(u.emberRound, -1, 99) | 0,
