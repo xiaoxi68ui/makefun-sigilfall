@@ -1,10 +1,11 @@
-# SIGILFALL — paint the floor, spring the trap
+# SIGILFALL — every enemy hit is shown before it lands; shove them through your sigils or take it. 4 heroes, 12 skills, 12 maps, 12 enemy kinds, 24 relics, 3 acts
 
-**4 heroes · 12 maps · 3 acts · 11 enemy kinds + the Bellkeeper · 24 relics · 12 skills**
+**4 heroes · 12 skills · 12 maps · 12 enemy kinds · 24 relics · 3 acts**
 
-Enemies telegraph every hit. Paint sigils, shove them in, spring the chain —
-the forecast does the arithmetic before you commit:
-**INCOMING 9 vs BLOCK 6 = -3**.
+No dice, no hit chance: every enemy hit is **100% shown** before it lands.
+Paint sigils, shove them in, spring the chain — the DAMAGE FORECAST does
+the arithmetic, with reasons, before you commit:
+**E1 Brute 9 − block 6 = Warden takes -3**.
 
 [![bounty](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600)
 [![rank](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600/xiaoxi68ui/makefun-sigilfall/rank.svg)](https://make.fun/bounty/best-turn-based-tactics-game-20261213-1600)
@@ -37,7 +38,7 @@ turn, arrows/WASD + **Enter** play by keyboard, **H** help, **M** mute.
 
 ## Content
 
-- **4 heroes, 12 skills** (basic + 3 cooldown skills + Wait each): the
+- **4 heroes, 12 cooldown skills** (each hero: basic attack + 3 cooldown skills + Wait): the
   Warden (push, Shield Wall, Bell Slam, Toll pull), the Pyre (ranged
   cinders, Ember Arc, Kindling paints three sigils, Backdraft detonates
   one), the Mender (heals with block, Aegis Bloom, Cleanse), the

@@ -218,14 +218,18 @@
     var stillwater = G.state && (G.state.relics || [])
       .indexOf('stillwater') >= 0 && !sel.moved &&
       !(sel.movedTiles > 0);
+    var basicRng = (sel.range || basic.range || 1) +
+      (G.state && (G.state.relics || []).indexOf('longArm') >= 0 &&
+        (sel.range || 1) > 1 ? 1 : 0);
+    var rope = G.state && (G.state.relics || []).indexOf('bellRope') >= 0 ? 2 : 0;
     var out = [{
       id: 'basic',
       label: basic.name || 'Attack',
-      sub: 'Rng ' + (sel.range || basic.range || 1) + ' · Dmg ' +
+      sub: 'Rng ' + basicRng + ', Dmg ' +
         (sel.dmg + (stillwater ? 2 : 0)) +
         (stillwater ? ' (Stillwater +2)' : '') +
-        (sel.push ? ' · Push ' + sel.push : '') +
-        (basic.heal ? ' · Heal ' + basic.heal : ''),
+        (sel.push ? ', Push ' + sel.push : '') +
+        (basic.heal ? ', Heal ' + basic.heal : ''),
       disabled: sel.acted || phase() !== 'player',
       cdLeft: 0
     }];
@@ -236,10 +240,10 @@
         id: id,
         label: sk.name || id,
         sub: cdLeft > 0 ? 'Ready in ' + cdLeft + ' round' + (cdLeft === 1 ? '' : 's')
-          : ({ shieldWall: 'Allies +6 block', bellSlam: 'Adjacent 4 · Push 2',
-               toll: 'Within 2: 2 · Pull 1', emberArc: 'Tile + neighbours: 3',
+          : ({ shieldWall: 'Allies +' + (6 + rope) + ' BLK', bellSlam: 'Adjacent 4, Push 2',
+               toll: 'Within 2: 2, Pull 1', emberArc: 'Tile + neighbours: 3',
                kindling: 'Paint 3 BURN sigils', backdraft: 'Detonate a sigil: 3',
-               mend: 'Heal an ally 7', aegisBloom: 'Ally +8 block',
+               mend: 'Heal an ally 7', aegisBloom: 'Ally +' + (8 + rope) + ' BLK',
                cleanse: 'Heal 4 · clear burn/curse',
                dashStrike: 'Dash 3, strike 5', fanOfKnives: 'Adjacent enemies: 3',
                swapStep: 'Swap places, both paint' }[id] || sk.desc || ''),
@@ -250,7 +254,7 @@
     out.push({
       id: 'wait', label: 'Wait',
       sub: (G.state && (G.state.relics || []).indexOf('vigilCandle') >= 0)
-        ? 'End turn · +3 block (Vigil Candle)'
+        ? 'End turn, +3 BLK (Vigil)'
         : 'End this hero\u2019s turn',
       disabled: (sel.moved && sel.acted) || phase() !== 'player', cdLeft: 0
     });
@@ -285,13 +289,19 @@
           !hu.intent.cancelled) {
         var tgt = hu.intent.targetId === 'bell' ? 'the bell'
           : (unitById(hu.intent.targetId) || {}).name || 'a hero';
-        var exact = hu.intent.dmg;
+        var exact = hu.intent.dmg, extra = 0;
         try {
           L.forecast(s).perEnemy.forEach(function (pe) {
-            if (pe.enemyId === hu.uid) exact = pe.total;
+            if (pe.enemyId === hu.uid) {
+              exact = (pe.targets || []).filter(function (t) {
+                return t.unitId === hu.intent.targetId;
+              }).reduce(function (sum, t) { return sum + t.dmg; }, 0);
+              extra = Math.max(0, pe.total - exact);
+            }
           });
         } catch (e) { /* keep static preview */ }
         return hu.name + ' intent: hit ' + tgt + ' for exactly ' + exact +
+          (extra > 0 ? ' (+' + extra + ' splash/bell)' : '') +
           (hu.intent.push ? ' and push ' + hu.intent.push : '') +
           '. Kill, push, root or stun to spoil it.';
       }
@@ -742,7 +752,9 @@
     if (sel && sel.side === 'hero') {
       var def = heroDef(sel.kind);
       selStats = 'HP ' + sel.hp + '/' + sel.maxHp + ' · Block ' + sel.block +
-        ' · Move ' + sel.move + '\nRange ' + sel.range + ' · Damage ' + sel.dmg +
+        ' · Move ' + sel.move + '\nRange ' +
+        (sel.range + ((s.relics || []).indexOf('longArm') >= 0 &&
+          sel.range > 1 ? 1 : 0)) + ' · Damage ' + sel.dmg +
         (sel.moved ? ' · moved' : '') + (sel.acted ? ' · acted' : '');
       selPassive = def.passive
         ? def.passive.name + ': ' + def.passive.desc + '  ' + (def.sigilDesc || '')
@@ -2029,10 +2041,10 @@
       G.ledgerMini = null;
       refreshPosCache();
       select('warden', true);
-      G.lethal = { text: 'TOLL AT 20 HP',
+      G.lethal = { text: 'TOLL AT 19 HP',
         sub: 'Bellkeeper 38/60 \u00b7 spoil the 8-damage intent' };
       G.coachMsg = 'Bellkeeper 38/60, past the first TOLL — ' +
-        'spoil an intent before the 33% toll at 20 HP.';
+        'spoil an intent before the 33% toll at 19 HP.';
       G.coachUntil = Infinity;
       return true;
     }
