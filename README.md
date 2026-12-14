@@ -1,4 +1,4 @@
-# SIGILFALL — every enemy hit is shown before it lands; shove them through your sigils or take it. 4 heroes, 12 skills, 12 maps, 12 enemy kinds, 24 relics, 3 acts
+# SIGILFALL — every lethal strike is shown before you move: 4 heroes, 12 skills, 12 maps, 24 relics, 3 acts
 
 **4 heroes · 12 skills · 12 maps · 12 enemy kinds · 24 relics · 3 acts**
 
